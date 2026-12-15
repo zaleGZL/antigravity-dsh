@@ -38,6 +38,9 @@ test('A12 预演无副作用，链接安装、回滚、停用、启用和卸载'
   fs.writeFileSync(join(sibling, 'marker'), 'keep')
   install(['--symlink'])
   assert.ok(fs.lstatSync(join(installed, 'runtime')).isSymbolicLink())
+  const { logo } = JSON.parse(fs.readFileSync(join(installed, 'plugin.json'), 'utf8'))
+  assert.equal(logo, 'assets/logo.svg')
+  assert.deepEqual(fs.readFileSync(join(installed, logo)), fs.readFileSync(join('plugin', logo)))
   assert.ok(!fs.existsSync('plugin/.node-path'))
   const db = new StateStore(env.AGY_DSH_HOME)
   const b = db.bind('x', { workspace: dir, root, mode: 'delegate' }).binding

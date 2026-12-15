@@ -1,1 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#214ad8"/><path d="M17 15h13a17 17 0 0 1 0 34H17z" fill="none" stroke="white" stroke-width="6"/><path d="m15 24 10 8-10 8" fill="none" stroke="#64edcf" stroke-width="5" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128" width="128" height="128" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Antigravity × DeepSeek Harness</title>
+  <defs>
+    <radialGradient id="green" cx="24%" cy="32%" r="37%">
+      <stop stop-color="#1dc060"/>
+      <stop offset="48%" stop-color="#26b765"/>
+      <stop offset="1" stop-color="#26b765" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="red" cx="74%" cy="19%" r="42%">
+      <stop stop-color="#ff4838"/>
+      <stop offset="44%" stop-color="#ff5545"/>
+      <stop offset="1" stop-color="#fd4364" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gold" cx="43.2%" cy="3.5%" r="32%">
+      <stop stop-color="#ffd425"/>
+      <stop offset="42%" stop-color="#ffb50a"/>
+      <stop offset="1" stop-color="#ffbd04" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ocean" x1="22%" y1="0" x2="74%" y2="94%">
+      <stop stop-color="#548dff"/>
+      <stop offset="52%" stop-color="#4869ff"/>
+      <stop offset="1" stop-color="#2a4aea"/>
+    </linearGradient>
+  </defs>
+
+  <g fill="#3386ff">
+    <path id="arch"
+      d="M6 75.2 C25.4 57.8 27.8 31.1 42.3 14.3 C47.9 7.8 55.5 4 64 4 S80.1 7.8 85.7 14.3 C100.2 31.1 102.6 57.8 122 75.2 C126.5 79.2 123 85.1 116.2 82.9 C94.9 75.9 91.1 43.6 64 43.6 S33.1 75.9 11.8 82.9 C5 85.1 1.5 79.2 6 75.2Z"/>
+  </g>
+  <use xlink:href="#arch" fill="url(#green)"/>
+  <use xlink:href="#arch" fill="url(#red)"/>
+  <use xlink:href="#arch" fill="url(#gold)"/>
+
+  <g transform="translate(6.62 12.7) scale(.89)">
+    <path fill="url(#ocean)"
+      d="M81.2 80 C74 78.1 68.9 67.6 62 63 C59 61.2 59.8 58.9 62.6 56.7 C63.9 55.7 63.1 54.3 61.8 54.2 C56.1 53.8 52.2 56.6 49.3 56.9 C34.3 57.6 22.4 71 22.4 86.8 C22.4 105.6 37 120.5 56.5 120.5 C65.4 120.5 73.4 117.3 79.1 111.7 C85.4 114.2 92.9 113.3 93.6 110.7 C94.3 108.2 89 107.6 85.3 105.3 C90.8 99.1 93.1 92 93.7 85.4 C101.8 84.9 106.2 79.8 106.7 73.4 C106.9 71.5 105.6 70.6 104 71.7 C99.6 74.8 94.4 70.3 89.7 74.1 C89 68.4 82.9 67.5 81.5 61.7 C81.1 59.9 79.5 59.6 78.4 61.3 C74.8 67.1 76.3 72.7 82.4 76Z"/>
+    <path fill="#fff"
+      d="M29.1 77.4 C28.7 75.9 29.7 74.8 31.1 74.7 C43.4 74 55.2 80.4 63.5 92.6 C70 102.2 74.6 108.2 79.1 111.7 C66.6 114.5 57.7 103.2 52.9 102 C49.9 101.3 50.1 103.8 51.9 107 C54.4 111.8 50.2 112.9 45.6 110.7 C35.3 105.9 29.3 90.8 29.1 77.4Z"/>
+    <path fill="#fff"
+      d="M64.7 79.6 C70 75.9 78.1 82.1 79.9 89.6 C80.5 92.3 77.1 93.7 74.7 93 C71.8 92.2 70.4 90.4 70.5 87.9 C70.7 84.7 68.2 82.9 65.5 83 C63.3 83 62.8 80.9 64.7 79.6Z"/>
+    <circle cx="65.9" cy="87.8" r="2.4" fill="#fff"/>
+  </g>
+</svg>

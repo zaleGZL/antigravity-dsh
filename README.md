@@ -1,4 +1,8 @@
-# antigravity-dsh
+<p align="center">
+  <img src="./plugin/assets/logo.svg" width="112" height="112" alt="Antigravity 彩色拱门下的 DeepSeek 蓝鲸" />
+</p>
+
+<h1 align="center">antigravity-dsh</h1>
 
 在 Antigravity 中输入 `/dsh`，选择项目和会话，把开发与自测委派给 DeepSeek Harness。Antigravity 负责澄清目标、确认方案和终审。也可以只把本地历史带回当前对话。
 

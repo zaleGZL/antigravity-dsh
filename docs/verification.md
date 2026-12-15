@@ -6,7 +6,7 @@
 
 2026 年 12 月 15 日从独立的源码快照执行 `npm ci`、`npm run check` 和 `npm run pack`。26 项测试通过，失败和跳过均为 0。源码和解包安装后的插件均通过 `agy plugin validate --strict --json`，各发现 1 个技能、规则、Hook 和侧栏，检查结果为空。
 
-另在隔离用户目录校验发行包、解压、安装并通过 Bash 新建任务，从 PowerShell 原位继续。两次回执中的原生会话标识一致，本地模拟模型收到两次请求。三平台 CI 配置目前作为模板提供，尚未启用 GitHub Actions。
+另在隔离用户目录校验发行包、解压、安装并通过 Bash 新建任务，从 PowerShell 原位继续。两次回执中的原生会话标识一致，本地模拟模型收到两次请求。
 
 ## 复现
 
@@ -39,7 +39,7 @@ shasum -a 256 -c dsh-collaborator-0.1.0.tar.gz.sha256
 
 ## 参考能力矩阵
 
-「已验证」限定于上表的自动化证据。「部分」说明依赖宿主、客户端或外部账户的行为缺少实测。「替代」说明存在明确的能力差异。[三平台工作流模板](ci/check.yml)覆盖 macOS、Linux 和 Windows。启用时需由具备工作流写入权限的维护者将模板放入 .github/workflows/check.yml 并提交。当前没有 Linux 和 Windows 的执行结果。
+「已验证」限定于上表的自动化证据。「部分」说明依赖宿主、客户端或外部账户的行为缺少实测。「替代」说明存在明确的能力差异。当前没有 Linux 和 Windows 的执行结果。
 
 | 参考能力 | macOS | Linux | Windows |
 | --- | --- | --- | --- |

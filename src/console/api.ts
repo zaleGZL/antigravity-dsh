@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { check, hash, atomic, privateDir } from '../core/common.js'
 import { conversation, type StateStore } from '../core/state.js'
 import { catalog, observe } from '../adapters/dsh/history.js'
-import { defaults } from '../adapters/dsh/input.js'
+import { selectionOptions } from '../adapters/dsh/models.js'
 import { summary } from '../core/runner.js'
 import { args } from '../cli/args.js'
 import { command } from '../cli/commands.js'
@@ -33,7 +33,10 @@ export async function api(db: StateStore, route: string, q: Req) {
   check(!b || b.root === auth.root, '已切换数据来源，请重新打开控制台')
   const common = ['--conv-id', q.conv, '--revision', String(b?.revision ?? 0)]
   if (b) common.push('--binding-id', b.bid)
-  if (route === 'options') return { workspace: auth.workspace, models: defaults, binding: b ?? null }
+  if (route === 'options') {
+    if (q.poll === '1' && b && b.bid === q.bid && String(b.revision) === q.rev) return { binding: b }
+    return { workspace: auth.workspace, ...(await selectionOptions(auth.root)), binding: b ?? null }
+  }
   check((b?.bid ?? '') === (q.bid || '') && String(b?.revision ?? 0) === String(q.rev), '绑定已更新，请刷新')
   for (const k of ['before', 'since', 'offset'])
     if (q[k] !== undefined) check(/^\d{1,10}$/.test(q[k]), '无效分页')
@@ -64,7 +67,8 @@ export async function api(db: StateStore, route: string, q: Req) {
     const dir = s ? (await observe(auth.root, s.id)).cwd : p?.path || auth.workspace
     check(dir && (!q.workspace || resolve(q.workspace) === dir), '未选择可用工作区')
     const argv = ['bind', dir, ...common, '--dsh-home', auth.root]
-    for (const key of ['mode', 'session', 'model', 'effort']) if (q[key]) argv.push('--' + key, q[key])
+    for (const key of ['mode', 'session', 'provider', 'model', 'effort'])
+      if (q[key]) argv.push('--' + key, q[key])
     return command(args(argv), db)
   }
   if (!b && route === 'status') return { binding: null }

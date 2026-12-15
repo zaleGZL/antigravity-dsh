@@ -5,7 +5,8 @@ import { StateStore, conversation, notify, type Binding, type Target } from '../
 import { check, Failure, directory, dataHome, id, privateDir, atomic, redact } from '../core/common.js'
 import { run, summary, answer } from '../core/runner.js'
 import { catalog, observe, selectSession, summarize } from '../adapters/dsh/history.js'
-import { choose, defaults, options } from '../adapters/dsh/input.js'
+import { localOptions, modelSettings, selectionOptions } from '../adapters/dsh/models.js'
+import { choose, options } from '../adapters/dsh/input.js'
 import { launch } from '../adapters/dsh/launch.js'
 import { diff, cleanup, snapshot } from '../git/workspace.js'
 import { intent } from '../core/workflow.js'
@@ -18,9 +19,14 @@ async function rename(db: StateStore, b: Binding, title: string) {
     try {
       const h = await selectSession(b)
       check(!h.pending, '有待处理输入')
-      const route = choose(args([]), h.route ?? b.route)
+      const settings = modelSettings(b.root)
+      const { models, defaultRoute } = await localOptions(b.root, settings)
+      const route = choose(args([]), b.route ?? h.route, models, defaultRoute)
       atomic(join(work, 'control.json'), { sid: b.session, permission: 'workspace-write', title })
-      const client = launch(b.workspace, b.root, work, false)
+      const client = launch(b.workspace, b.root, work, false, process.env, {
+        provider: route.provider,
+        settings,
+      })
       try {
         client.start()
         await client.initialize({
@@ -89,9 +95,9 @@ export async function command(a: Args, db: StateStore): Promise<object> {
   }
   if (cmd === 'list-options')
     return {
-      models: current?.mode === 'antigravity-only' ? [] : defaults,
+      ...(current?.mode === 'antigravity-only' ? { models: [] } : await localOptions(root)),
       tier: '由服务商决定',
-      source: '锁定版本目录',
+      source: 'DSH 本地模型配置，未验证认证',
     }
   if (cmd === 'sync-options') {
     if (current?.mode === 'antigravity-only') throw new Failure('AGY_ONLY', '已关闭在线刷新', 5)
@@ -113,7 +119,7 @@ export async function command(a: Args, db: StateStore): Promise<object> {
     return {
       ...result,
       projects,
-      models: defaults,
+      ...(await selectionOptions(root)),
       choices: [
         '当前项目新建',
         ...rows.slice(start, start + n).map((s) => s.title + ' · ' + s.workspace + ' · ' + s.id),
@@ -148,7 +154,9 @@ export async function command(a: Args, db: StateStore): Promise<object> {
       '一次性操作须显式指定新建或审查目标',
     )
     const temp = conversation('conv-once-' + id())
-    const b = db.bind(temp, { workspace: target, root, mode: 'delegate', route: choose(a) })!.binding
+    const { models, defaultRoute } = await localOptions(root)
+    const route = choose(a, undefined, models, defaultRoute)
+    const b = db.bind(temp, { workspace: target, root, mode: 'delegate', route })!.binding
     try {
       return await run(db, b, a)
     } finally {
@@ -165,12 +173,13 @@ export async function command(a: Args, db: StateStore): Promise<object> {
     const workspace = directory(target || h?.cwd || process.cwd())
     if (h && mode === 'delegate')
       check(!h.remote && h.preset === 'standard' && directory(h.cwd) === workspace, '只能接手目录或只读导入')
+    const available = mode === 'delegate' ? await localOptions(root) : undefined
     const selection: Target = {
       workspace,
       root,
       mode,
       session,
-      route: mode === 'delegate' ? choose(a, h?.route) : undefined,
+      route: available ? choose(a, h?.route, available.models, available.defaultRoute) : undefined,
       title: a.s('title'),
     }
     const result = db.bind(c, selection, revision ?? current?.revision ?? 0)!

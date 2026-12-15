@@ -12,7 +12,8 @@ import type { HarnessClient, HarnessNotification } from '@deepseek-ai/dsh-sdk-cl
 import { atomic, check, hash, directory, Failure, id, privateDir, redact, sleep } from './common.js'
 import { active, type Binding, type StateStore, type Run } from './state.js'
 import { checkPending, risk, waitForLease } from './workflow.js'
-import { choose, input, type Model } from '../adapters/dsh/input.js'
+import { localOptions, modelSettings } from '../adapters/dsh/models.js'
+import { choose, input, acceptsImages, type Model } from '../adapters/dsh/input.js'
 import { launch } from '../adapters/dsh/launch.js'
 import { selectSession } from '../adapters/dsh/history.js'
 import { forward } from '../adapters/dsh/owner.js'
@@ -115,8 +116,10 @@ export async function run(db: StateStore, b: Binding, a: Args) {
   const history = resume || fork ? await selectSession(b, a.s('session'), a.has('last'), output) : undefined
   check(!history?.pending || fork, '原会话有未处理的输入或轮次，请先核对')
   check(!fork || (history && history.at >= 0), '没有可供分叉的完整轮次')
-  const route = choose(a, b.route ?? history?.route)
-  const body = input(a, route)
+  const settings = modelSettings(b.root)
+  const available = await localOptions(b.root, settings)
+  const route = choose(a, b.route ?? history?.route, available.models, available.defaultRoute)
+  const body = input(a, route, available.models)
   const plan = a.s('plan')
   if (!review && risk(body.text, a.s('risk'))) check(plan, '需要先提交方案并取得批准', 'PLAN_REQUIRED')
   const reuse = a.s('reuse-run')
@@ -211,17 +214,21 @@ export async function run(db: StateStore, b: Binding, a: Args) {
             ? await forward(db, b, rid, route, body.blocks(prompt), emit, a.has('quit-app-on-lock'))
             : undefined
         if (!result) {
-          client = launch(dir, b.root, work, review, process.env, async (q, { signal }) => {
-            if (q.sessionId !== sid) return { cancelled: true }
-            const answer = await ask(db, b, rid, '问题', JSON.stringify(q.questions), signal)
-            if (!answer || signal.aborted) return { cancelled: true }
-            try {
-              const parsed = JSON.parse(answer)
-              if (Array.isArray(parsed.answers)) return parsed
-            } catch {}
-            return q.questions.length === 1
-              ? { answers: [{ id: q.questions[0].id, selected: [], custom: answer }] }
-              : { cancelled: true }
+          client = launch(dir, b.root, work, review, process.env, {
+            provider: route.provider,
+            settings,
+            onUserQuestion: async (q, { signal }) => {
+              if (q.sessionId !== sid) return { cancelled: true }
+              const answer = await ask(db, b, rid, '问题', JSON.stringify(q.questions), signal)
+              if (!answer || signal.aborted) return { cancelled: true }
+              try {
+                const parsed = JSON.parse(answer)
+                if (Array.isArray(parsed.answers)) return parsed
+              } catch {}
+              return q.questions.length === 1
+                ? { answers: [{ id: q.questions[0].id, selected: [], custom: answer }] }
+                : { cancelled: true }
+            },
           })
           client.start()
           client.onRequest(async (method, p) => {
@@ -246,10 +253,7 @@ export async function run(db: StateStore, b: Binding, a: Args) {
           })
           const models: Model[] = read('models.json')
           choose(a, route, models)
-          check(
-            !body.images.length || models.some((m) => m.model === route.model && m.images),
-            '实际路由不接受图片',
-          )
+          check(!body.images.length || acceptsImages(models, route), '实际路由不接受图片')
           const sub = client.subscribeSessionTree(sid)
           if (fork)
             check(
@@ -391,6 +395,7 @@ export async function run(db: StateStore, b: Binding, a: Args) {
     process.off('SIGTERM', stop)
     process.off('SIGINT', stop)
     await client?.close()
+    rmSync(file('launch.patch.yml'), { force: true })
     db.snapshot(b.conv)
     prune(db)
   }

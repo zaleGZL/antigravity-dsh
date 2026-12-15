@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { join, dirname } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { check, atomic, version } from '../../core/common.js'
+import { check, atomic, version, dataHome } from '../../core/common.js'
 
+import { modelSettings, official } from './models.js'
 import { logIndex } from './history.js'
 const req = createRequire(import.meta.url)
 export function launch(
@@ -13,7 +14,15 @@ export function launch(
   work: string,
   review: boolean,
   env = process.env,
-  question?: HarnessClientOptions['onUserQuestion'],
+  {
+    provider,
+    settings,
+    onUserQuestion,
+  }: {
+    provider?: string
+    settings?: ReturnType<typeof modelSettings>
+    onUserQuestion?: HarnessClientOptions['onUserQuestion']
+  } = {},
 ) {
   for (const name of ['dsh', 'dsh-sdk-client'])
     check(req('@deepseek-ai/' + name + '/package.json').version === version, 'DSH 版本不兼容')
@@ -43,6 +52,10 @@ export function launch(
       '未经核验的 DSH 组合',
     )
   }
+  const { providers, disabledClients } = settings ?? modelSettings(root)
+  if (provider && provider !== official)
+    check(providers[provider], '自定义服务商已不可用，请重新选择', 'UNSUPPORTED_ROUTE')
+  const selected = provider ? (provider === official ? {} : { [provider]: providers[provider] }) : providers
   const filtered: NodeJS.ProcessEnv = {}
   for (const key of [
     'PATH',
@@ -53,10 +66,17 @@ export function launch(
     'TEMP',
     'SystemRoot',
     'LANG',
-    'DEEPSEEK_API_KEY',
-    'DEEPSEEK_BASE_URL',
+    ...(!provider || provider === official ? ['DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL'] : []),
   ])
     if (env[key]) filtered[key] = env[key]
+  const refs = new Set<string>()
+  for (const { apiKeyEnv } of Object.values(selected)) {
+    if (!apiKeyEnv) continue
+    refs.add(apiKeyEnv)
+    // Never import an arbitrary environment variable requested by an alternate --dsh-home.
+    if (root === dataHome() && /^[A-Z][A-Z0-9_]*_API_KEY$/.test(apiKeyEnv) && env[apiKeyEnv])
+      filtered[apiKeyEnv] = env[apiKeyEnv]
+  }
   const endpoint = filtered.DEEPSEEK_BASE_URL
   if (endpoint)
     check(
@@ -67,7 +87,9 @@ export function launch(
   for (const file of [join(dir, '.env'), join(root, '.env'), join(env.HOME || dir, '.env')]) {
     if (existsSync(file))
       check(
-        !/^\s*(?:export\s+)?(?:DEEPSEEK_|DSH_|NODE_OPTIONS)/m.test(readFileSync(file, 'utf8')),
+        !Array.from(readFileSync(file, 'utf8').matchAll(/^\s*(?:export\s+)?([\w.]+)\s*=/gm)).some(
+          ([, key]) => /^(?:DEEPSEEK_|DSH_|NODE_OPTIONS)/.test(key) || refs.has(key),
+        ),
         '检测到可能改变路由的 .env，请先核对',
       )
   }
@@ -95,7 +117,9 @@ export function launch(
     'tool-plugin-manager',
     'session-title-llm',
     'session-log-deepseek',
+    ...disabledClients,
   ].map((id) => ({ id, disabled: true }))
+  patch.push({ id: 'llm-pi-ai', config: { providers: selected } })
   if (logIndex(root).compression === 'none')
     patch.push({
       id: 'session-persistence-jsonl',
@@ -104,7 +128,11 @@ export function launch(
   patch.push({ id: 'preset-standard', config: { id: 'standard', order: 1, plugins } })
   patch.push({
     insert: [
-      { id: 'agy-dsh-guard', name: fileURLToPath(new URL('./guard.js', import.meta.url)), config: { work } },
+      {
+        id: 'agy-dsh-guard',
+        name: fileURLToPath(new URL('./guard.js', import.meta.url)),
+        config: { work, providers: provider ? [provider] : [official, ...Object.keys(selected)] },
+      },
     ],
   })
   const path = join(work, 'launch.patch.yml')
@@ -122,7 +150,7 @@ export function launch(
       DSH_MAX_TOKENS_AS_SUCCESS: 'false',
       DSH_AGENTS_HOME: join(root, 'agents'),
     },
-    onUserQuestion: question,
+    onUserQuestion,
     requestTimeoutMs: 60000,
   })
 }

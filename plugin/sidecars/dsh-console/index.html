@@ -225,11 +225,10 @@
           </select></label
         >
         <div id="route">
-          <div class="row">
-            <label>模型<select id="model"></select></label
-            ><label>推理强度<select id="effort"></select></label>
-          </div>
-          <small>响应速度由服务商决定</small>
+          <label>服务商<select id="provider"></select></label>
+          <label>模型<select id="model"></select></label>
+          <label id="effortRow">推理强度<select id="effort"></select></label>
+          <small id="routeHint"></small>
         </div>
         <div class="row">
           <button class="primary" id="bind">应用到当前对话</button
@@ -343,21 +342,27 @@
         $('controls').hidden = !binding
         $('title').textContent = binding?.alias || binding?.title || binding?.session || '新建会话'
         $('sub').textContent = binding
-          ? [binding.workspace, binding.route?.model || '仅用 Antigravity', binding.route?.effort]
+          ? [
+              binding.workspace,
+              binding.route?.provider,
+              binding.route?.model || '仅用 Antigravity',
+              binding.route?.effort,
+            ]
               .filter(Boolean)
               .join(' · ')
           : '请先选定项目与会话'
-        $('balance').hidden = binding?.mode !== 'delegate'
+        $('balance').hidden = binding?.route?.provider !== 'deepseek-official'
         $('choose').open = !binding
         $('mode').value = binding?.mode || 'delegate'
         $('mode').onchange()
+        const route = binding?.route || options.defaultRoute
+        const providers = [...new Set(options.models.map((m) => m.provider))]
         set(
-          $('model'),
-          options.models.map((m) => [m.model, m.model]),
+          $('provider'),
+          providers.map((p) => [p, p]),
         )
-        if (binding?.route) $('model').value = binding.route.model
-        $('model').onchange()
-        if (binding?.route?.effort) $('effort').value = binding.route.effort
+        $('provider').value = route?.provider || ''
+        selectModels(route)
       }
       async function list(reset = false) {
         if (reset) offset = 0
@@ -505,11 +510,32 @@
         token = $('ticket').value.trim()
         await load()
       })
-      $('model').onchange = () =>
-        set($('effort'), [
-          ['默认', ''],
-          ...(options.models.find((m) => m.model === $('model').value)?.efforts || []).map((x) => [x, x]),
-        ])
+      function selectModels(route) {
+        const matches = options.models.filter((m) => m.provider === $('provider').value)
+        set(
+          $('model'),
+          matches.map((m) => [m.model, m.model]),
+        )
+        if (route) $('model').value = route.model
+        $('model').onchange()
+        if (route?.effort && [...$('effort').options].some((o) => o.value === route.effort))
+          $('effort').value = route.effort
+      }
+      $('provider').onchange = () =>
+        selectModels(
+          options.defaultRoute?.provider === $('provider').value ? options.defaultRoute : undefined,
+        )
+      $('model').onchange = () => {
+        const model = options.models.find(
+          (m) => m.provider === $('provider').value && m.model === $('model').value,
+        )
+        const efforts = model?.efforts || []
+        set($('effort'), [['默认', ''], ...efforts.map((x) => [x, x])])
+        $('effortRow').hidden = !efforts.length
+        $('routeHint').textContent = model
+          ? (model.images ? '支持文字和图片' : '仅支持文字') + ' · 响应速度由服务商决定'
+          : options.modelError || '原模型已不可用，请重新选择服务商和模型'
+      }
       $('mode').onchange = () => ($('route').hidden = $('mode').value !== 'delegate')
       $('project').onchange = guard(() => list(true))
       let timer
@@ -529,13 +555,14 @@
         return list()
       })
       click('bind', async () => {
+        const keys = ['project', 'session', 'mode']
+        if ($('mode').value === 'delegate') {
+          if (!$('provider').value || !$('model').value) throw Error('请选择可用的服务商和模型')
+          keys.push('provider', 'model', 'effort')
+        }
         $('bind').disabled = true
         try {
-          const data = await api(
-            'bind',
-            Object.fromEntries(['project', 'session', 'mode', 'model', 'effort'].map((k) => [k, $(k).value])),
-            true,
-          )
+          const data = await api('bind', Object.fromEntries(keys.map((k) => [k, $(k).value])), true)
           binding = data.binding
           receipt = data.receipt
           config()
@@ -605,8 +632,9 @@
         guard(async () => {
           if (current() !== conv) return changed()
           if (binding && view === 'live') {
-            options = await api('options')
-            if (options.binding?.bid !== binding.bid || options.binding?.revision !== binding.revision) {
+            const updated = await api('options', { poll: '1' })
+            if (updated.binding?.bid !== binding.bid || updated.binding?.revision !== binding.revision) {
+              options = updated
               binding = options.binding
               config()
               await tab('live')

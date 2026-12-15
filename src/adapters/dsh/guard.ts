@@ -2,16 +2,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomic, check, hash } from '../../core/common.js'
+import { describeModels } from './models.js'
 export const name = 'agy-dsh-guard'
 export const inject = [
   'tools',
   'permissionPresets',
   'sessionTitle',
   'llm',
+  'credentials',
   'sessionQuery',
   'workspaceRegistry',
 ]
-export async function apply(ctx: any, config: { work: string }) {
+export async function apply(ctx: any, config: { work: string; providers: string[] }) {
   const file = (name: string) => join(config.work, name)
   const input = JSON.parse(readFileSync(file('control.json'), 'utf8'))
   const allowed = new Set([
@@ -47,21 +49,7 @@ export async function apply(ctx: any, config: { work: string }) {
     if (input.title) ctx.sessionTitle.rename(session, input.title)
     atomic(file('verified.json'), { sid: session.id, permission })
   })
-  const providers = ctx.llm.listProviders()
-  const models = []
-  for (const { id: provider } of providers) {
-    if (provider !== 'deepseek-official') continue
-    for (const { id } of await ctx.llm.listModels(provider)) {
-      const info = await ctx.llm.resolveModelInfo(provider, id)
-      models.push({
-        provider,
-        model: id,
-        efforts: info.reasoning?.efforts.map((v: any) => v.id) ?? [],
-        images: info.inputModalities?.includes('image') ?? false,
-      })
-    }
-  }
-  atomic(file('models.json'), models)
+  atomic(file('models.json'), await describeModels(ctx.llm, config.providers))
   if (input.parent) {
     if (input.reuse) {
       const child = await ctx.sessionQuery.observeSession(input.sid)

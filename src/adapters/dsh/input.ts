@@ -1,38 +1,58 @@
 import { basename, join, resolve } from 'node:path'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, rmSync } from 'node:fs'
 import { type SdkPromptContentBlock, type SdkEncodedImageBlock } from '@deepseek-ai/dsh-sdk-client'
-import { check, atomic, privateDir, id, home } from '../../core/common.js'
+import { check, atomic, privateDir, id, home, Failure } from '../../core/common.js'
 import type { Route } from '../../core/state.js'
 import type { Args } from '../../cli/args.js'
 import { launch } from './launch.js'
-import { rmSync } from 'node:fs'
+import { defaults, modelSettings, type Model } from './models.js'
+export type { Model } from './models.js'
 
-export type Model = { model: string; provider: string; efforts: string[]; images: boolean }
-export const defaults: Model[] = ['deepseek-flash', 'deepseek-v4-pro'].map((model) => ({
-  provider: 'deepseek-official',
-  model,
-  efforts: ['off', 'low', 'high', 'max'],
-  images: model === 'deepseek-flash',
-}))
-export function choose(a: Args, b?: Route, models = defaults): Route {
+export function choose(a: Args, bound?: Route, models = defaults, preferred: Route = defaults[0]): Route {
   check(!a.s('tier') || a.s('tier') === 'default', '此入口不提供通用速度档位', 'UNSUPPORTED_TIER')
   check(!a.s('preset') || a.s('preset') === 'standard', '仅支持经检查的 standard 预设')
-  const provider = a.s('provider') ?? b?.provider ?? 'deepseek-official'
-  const model = a.s('model') ?? b?.model ?? 'deepseek-flash'
+  const baseline = bound ?? preferred
+  const requested = a.s('model')
+  const source = a.s('provider')
+  let model = requested ?? baseline.model
+  let provider = source ?? baseline.provider
+  if (requested && !source && requested !== bound?.model) {
+    const candidates = models.filter((m) => m.model === requested)
+    if (candidates.length > 1)
+      throw new Failure('AMBIGUOUS_MODEL', '多个服务商提供同名模型，请指定 --provider')
+    if (candidates.length === 1) provider = candidates[0].provider
+  } else if (source && !requested && source !== baseline.provider) {
+    const candidates = models.filter((m) => m.provider === source)
+    check(
+      source === preferred.provider || candidates.length === 1,
+      '请同时指定服务商和模型',
+      'UNSUPPORTED_ROUTE',
+    )
+    model = source === preferred.provider ? preferred.model : candidates[0].model
+  }
   const match = models.find((m) => m.provider === provider && m.model === model)
-  check(match, '无法核实服务商或模型，请运行 sync-options', 'UNSUPPORTED_ROUTE')
-  const effort = a.s('effort') ?? (b?.model === model && b.provider === provider ? b.effort : undefined)
+  check(match, 'DSH 未提供此模型，请核对服务商、模型和凭据后运行 sync-options', 'UNSUPPORTED_ROUTE')
+  const effort =
+    a.s('effort') ??
+    (baseline.model === model && baseline.provider === provider ? baseline.effort : undefined)
   check(!effort || match.efforts.includes(effort), '该模型不支持指定推理强度')
   return { provider, model, effort }
 }
+
+export function acceptsImages(models: Model[], route: Route) {
+  return models.some((m) => m.provider === route.provider && m.model === route.model && m.images)
+}
+
 export async function options(dir: string, root: string) {
   const work = privateDir(join(home, 'probe-' + id()))
   try {
     atomic(join(work, 'control.json'), {})
-    const c = launch(dir, root, work, true)
+    const settings = modelSettings(root)
+    const { defaultRoute } = settings
+    const c = launch(dir, root, work, true, process.env, { settings })
     try {
       c.start()
-      await c.initialize({ cwd: dir, provider: defaults[0].provider, model: defaults[0].model })
+      await c.initialize({ cwd: dir, provider: defaultRoute.provider, model: defaultRoute.model })
       return JSON.parse(readFileSync(join(work, 'models.json'), 'utf8')) as Model[]
     } finally {
       await c.close()
@@ -48,7 +68,7 @@ function file(p: string, max: number) {
   check(bytes.length <= max, '输入文件过大')
   return bytes
 }
-export function input(a: Args, route: Route) {
+export function input(a: Args, route: Route, models = defaults) {
   const source = [a.s('input'), a.s('task-file'), a.s('prompt-file')].filter(Boolean)
   const inline = a.s('prompt')
   check(
@@ -63,7 +83,7 @@ export function input(a: Args, route: Route) {
         ? new TextDecoder('utf-8', { fatal: true }).decode(file(source[0], 1024 * 1024))
         : '')
   check(Buffer.byteLength(text) <= 1024 * 1024 && (text.trim() || a.cmd === 'review'), '缺少任务或任务过长')
-  check(!a.images.length || defaults.some((m) => m.model === route.model && m.images), '目标模型不支持图片')
+  check(!a.images.length || acceptsImages(models, route), '目标模型不支持图片')
   const images: SdkEncodedImageBlock[] = []
   let total = 0
   for (const p of a.images) {

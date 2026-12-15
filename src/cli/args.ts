@@ -3,9 +3,9 @@ import { check } from '../core/common.js'
 export const help = `Antigravity × DSH
   doctor | list-options | sync-options | list-projects | list-sessions [目录] [--all|--unassigned] [--limit N --offset N --search 关键词]
   show-session ID [--turns N] | init-shared [目录] [--exclude-state]
-  bind 目录 --conv-id ID [--session ID --mode delegate|antigravity-only --model 名称 --effort 强度]
+  bind 目录 --conv-id ID [--session ID --mode delegate|antigravity-only --provider 服务商 --model 名称 --effort 强度]
   execute|resume|fork|review 目录 --conv-id ID --request-id ID (--prompt 正文|--input 文件|--stdin)
-    [--image 路径 ...] [--session ID|--last] [--worktree] [--base 分支 --adversarial]
+    [--provider 服务商 --model 名称 --effort 强度] [--image 路径 ...] [--session ID|--last] [--worktree] [--base 分支 --adversarial]
     [--structured|--schema 文件] [--output 文件] [--verbose] [--no-queue-on-lock]
   status | quota --balance | diff | stop | exit | rename | confirm | approve | answer | reconcile | set-status | select | cleanup-worktree
   --owner 仅向已启用并核实的协作持有者投递。--timeout 秒数 设置写权等待上限。

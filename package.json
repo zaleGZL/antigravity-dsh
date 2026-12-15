@@ -16,6 +16,8 @@
   "dependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
     "@deepseek-ai/dsh": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.2",
     "@deepseek-ai/dsh-sdk-client": "0.3.0-rc.2",
     "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.2",
     "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.2",
@@ -25,7 +27,8 @@
     "ajv": "^8.17.1",
     "katex": "^0.16.22",
     "marked": "^16.4.0",
-    "sanitize-html": "^2.17.0"
+    "sanitize-html": "^2.17.0",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

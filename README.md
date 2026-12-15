@@ -6,7 +6,7 @@
 
 在 Antigravity 中输入 `/dsh`，选择项目和会话，把开发与自测委派给 DeepSeek Harness。Antigravity 负责澄清目标、确认方案和终审。也可以只把本地历史带回当前对话。
 
-当前为开发预览版。macOS 上的集成测试使用真实 DSH 子进程、临时工作区和本地模拟模型。真实模型、Antigravity App 消息回传和 DSH Desktop 在线持有者仍待联调。详见[验证记录](docs/verification.md)。
+当前为开发预览版。macOS 已通过 DSH 子进程验证自定义模型的真实文本请求。Antigravity App 消息回传和 DSH Desktop 在线持有者仍待联调。详见[验证记录](docs/verification.md)。
 
 ## 安装
 
@@ -14,7 +14,7 @@
 
 > 从当前 antigravity-dsh 源码安装 dsh-collaborator。检查独立 Node 版本，按 README 构建，预演后安装到当前用户目录，运行 doctor，不改动其他插件或 DSH Desktop。
 
-需要 Node.js `^24.22.3 || >=26.13.1`、npm 和 Antigravity。建议独立的官方 Node 26.15.0。运行时锁定 DSH 与 SDK 为 `0.3.0-rc.2`，无需全局安装 DSH。默认使用 `DSH_HOME` 或 `~/.dsh`。开发和审查需要可用的官方 DeepSeek 凭据。请用 DSH 已有认证或进程环境变量，不把密钥放入仓库、提示或命令行。
+需要 Node.js `^24.22.3 || >=26.13.1`、npm 和 Antigravity。建议独立的官方 Node 26.15.0。运行时锁定 DSH 与 SDK 为 `0.3.0-rc.2`，无需全局安装 DSH。默认使用 `DSH_HOME` 或 `~/.dsh`。开发和审查可使用 DSH 已配置的自定义模型或官方模型。请在 DSH 的模型设置中管理凭据，不把密钥放入仓库、提示或命令行。
 
 在项目根目录执行。已解压且校验过的发行包可跳过前两步。
 
@@ -52,6 +52,15 @@ pwsh -NoProfile -File plugin/install.ps1
 
 `select` 返回带一小时连接码的面板链接和文字选项。链接只交给发起对话。若宿主未保留查询参数，可在面板内输入同次连接码。关闭侧栏不停止任务。应用后确认消息可重发，服务器只接受一次。完成提示由 `PreInvocation` 在后续对话请求中提供，有效期 300 秒，按运行去重。
 
+### 选择自定义模型
+
+在 DSH 中配置好服务商、模型和默认项后，打开或刷新 `/dsh` 控制台。先选服务商，再选模型，点击「应用到当前对话」。新会话默认跟随 DSH，已绑定的会话继续使用原选择。切换服务商后，图片支持和推理强度随模型更新。模型名中的后缀按原样传递，不自动转换为推理强度。
+
+- `list-options` 在本地解析 DSH 模型目录，`defaultRoute` 表示默认选择。`sync-options` 启动 SDK 核对已注册模型，不发送推理请求。实际可用性需要一次真实请求验证。
+- 读取 `$DSH_HOME/profiles/desktop/cordis.patch.yml`，文件不存在时读取 Web 配置，再应用全局配置 `$DSH_HOME/cordis.patch.yml`。支持 `llm-pi-ai` 的服务商字典、单独的 `/provider` 配置行及 `agent-default-model`。运行任务仍使用受限的 `standard` 预设。
+- 网关支持 HTTPS 和本机回环 HTTP。使用独立的 DSH 凭据引用，不支持内联认证头、带凭据或查询参数的服务地址，也不向自定义服务商转发官方密钥。自定义模型不查询官方余额。
+- 终端可用 `--provider` 和 `--model` 指定实际 ID。同名模型需明确服务商。找不到模型或凭据时先检查 DSH 配置，不会改用官方模型重试。
+
 ### 终端示例
 
 下例展示独立终端会话。由宿主驱动时，使用其当前真实对话标识，切勿复制其他对话的 ID。执行命令会使用已配置的模型服务。
@@ -60,7 +69,9 @@ pwsh -NoProfile -File plugin/install.ps1
 run=./plugin/skills/dsh/scripts/run-dsh.sh
 conv="conv-$(uuidgen)"
 "$run" select "$PWD" --conv-id "$conv"
-"$run" bind "$PWD" --conv-id "$conv" --model deepseek-flash
+"$run" list-options
+# 沿用 DSH 默认模型。指定模型时在 bind 后加 --provider 服务商ID --model 模型ID。
+"$run" bind "$PWD" --conv-id "$conv"
 # 用上一步输出的 receipt 确认配置
 "$run" confirm --conv-id "$conv" --receipt "$RECEIPT"
 "$run" execute "$PWD" --conv-id "$conv" --request-id task-1 --prompt "解释项目结构"
@@ -71,7 +82,7 @@ conv="conv-$(uuidgen)"
 ```
 
 - 同一绑定的请求 ID 必须唯一。查询或重放同一请求不会重复派发。`--session` 和 `--last` 互斥，后者仅查当前来源和目录。分叉关联失败时保留子 ID，使用新的请求 ID 和 `fork --reuse-run 原运行号` 重试关联。
-- `--prompt`、`--input`、`--stdin` 互斥。`--image` 可重复指定。已核验官方模型仅限 `deepseek-flash` 和 `deepseek-v4-pro`。`list-options` 读本地目录，`sync-options` 主动探测。无通用加速档位，显式指定不支持的速度将停止。
+- `--prompt`、`--input`、`--stdin` 互斥。`--image` 可重复指定。附件能力按服务商与模型一起校验。无通用加速档位，显式指定不支持的速度将停止。
 - 重大变更先审阅方案。明确批准后用 `approve --plan implementation_plan.md --confirmed` 获取一次性批准号。执行时传同一文件、`--risk high` 和 `--approval 批准号`。仅在相同目录及会话使用 `resume --retry-of 运行号` 返修，最多三轮。任务分级和是否批准由宿主及用户负责。
 - 遇到 `waiting_user`，通过 `status` 查看请求。在同一对话用 `answer --run-id 运行号 --question-id 问题号`，加 `--allow` 单次同意、`--cancel` 拒绝或 `--answer 回答`。只读审查不授予写入。当前配置禁用额外插件、远程主机、后台命令和子代理工具。
 - `review` 和 `execute` 可用 `--structured` 或 `--schema 本地文件`。执行后严格校验，要求生成期强约束时拒绝执行。审查不覆盖已有输出。`--check` 指定需要看到成功证据的确切命令。`--verbose` 将公开进度送往标准错误。结果摘要指向私有目录 `~/.antigravity-dsh/runs/`，默认保留 30 天，材料预算 256 MiB，未结任务保留。

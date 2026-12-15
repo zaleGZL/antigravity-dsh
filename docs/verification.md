@@ -1,12 +1,14 @@
 # 验证记录
 
-验证范围为 macOS arm64、独立 Node 26.15.0、DSH CLI 与 SDK 0.3.0-rc.2、agy 1.5.30、Bash 和 PowerShell 7.7.1。自动化测试只向本机回环地址发送合成任务，使用临时用户目录。没有使用真实账户推理或真实余额。测试样本见 [tests](../tests/)。
+验证范围为 macOS arm64、独立 Node 26.15.0、DSH CLI 与 SDK 0.3.0-rc.2、agy 1.5.30、Bash 和 PowerShell 7.7.1。自动化测试使用临时用户目录和本机回环服务，不消耗真实推理额度，也不查询真实余额。测试样本见 [tests](../tests/)。
 
 ## 本次结果
 
-2026 年 12 月 15 日从独立的源码快照执行 `npm ci`、`npm run check` 和 `npm run pack`。26 项测试通过，失败和跳过均为 0。源码和解包安装后的插件均通过 `agy plugin validate --strict --json`，各发现 1 个技能、规则、Hook 和侧栏，检查结果为空。
+2026 年 12 月 15 日从独立的源码快照执行 `npm ci`、`npm run check` 和 `npm run pack`。29 项测试通过，失败和跳过均为 0。源码和解包安装后的插件均通过 `agy plugin validate --strict --json`，各发现 1 个技能、规则、Hook 和侧栏，检查结果为空。
 
 另在隔离用户目录校验发行包、解压、安装并通过 Bash 新建任务，从 PowerShell 原位继续。两次回执中的原生会话标识一致，本地模拟模型收到两次请求。
+
+自定义模型变更在 macOS 的 Bash 入口复验，本轮未重测 PowerShell。另在空工作区通过插件验证两种真实调用方式，分别指定自定义模型与沿用 DSH 默认模型。两种方式均返回各自指定的随机校验串，原生会话请求记录中的服务商和模型与预期相符。未调用工具，未改动工作区。此结果只覆盖文本请求，不代表其他网关或多模态输入已通过实测。
 
 ## 复现
 
@@ -29,6 +31,7 @@ shasum -a 256 -c dsh-collaborator-0.1.0.tar.gz.sha256
 | A03 | [证据](../tests/evidence.test.mjs) | 空仓库、非 Git、中文路径、原始索引和混合变更 |
 | A04 | [状态](../tests/state.test.mjs) | 批准后改方案、重复提交、返修上限 |
 | A05 | [SDK](../tests/sdk.test.mjs)、[证据](../tests/evidence.test.mjs) | 真实只读文件工具拒写，命令和子代理工具未暴露，共同祖先解析 |
+| A06 | [自定义模型](../tests/models.test.mjs) | 默认项、同名模型、图片和推理能力、侧栏绑定、凭据隔离、本地网关执行与切换模型续聊 |
 | A06 | [持有者](../tests/owner.test.mjs)、[基线](../tests/baseline.test.mjs) | 占用、释放、专用 SDK 进程间收件和取消、能力不符时拒绝投递 |
 | A07 | [SDK](../tests/sdk.test.mjs)、[证据](../tests/evidence.test.mjs) | 真实原生分叉、改名、父子隔离，模拟项目关联失败后复用子 ID |
 | A08 | [SDK](../tests/sdk.test.mjs)、[证据](../tests/evidence.test.mjs) | 普通与压缩历史、损坏记录、离线接管、比较源目录文件摘要 |
@@ -64,5 +67,5 @@ shasum -a 256 -c dsh-collaborator-0.1.0.tar.gz.sha256
 ## 保留限制
 
 - DSH Desktop 0.3.0-rc.2 尚无经本项目验证的插件内按消息独立取消保证。普通安装不修改 Desktop，也不对其声明在线投递可用。详见[持有者协议](holder.md)。
-- 宿主发现四类组件不证明 App 已完成真实侧栏回传。未使用真实模型、个人历史或用户项目做写入验证。
-- 当前只支持审查过的官方 standard 预设。其他预设、自定义网关或未经核验的扩展受到限制。Windows 开发路径未暴露 shell。文件沙箱不构成完整网络或进程隔离。
+- 宿主发现四类组件不证明 App 已完成真实侧栏回传。未使用个人历史或用户项目做写入验证。
+- 在 standard 预设下支持 DSH 的自定义模型。未加载 Desktop 专属扩展，不支持内联认证头或更换运行预设。Windows 开发路径未暴露 shell。文件沙箱不构成完整网络或进程隔离。

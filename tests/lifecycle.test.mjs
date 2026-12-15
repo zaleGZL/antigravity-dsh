@@ -41,6 +41,17 @@ test('A12 预演无副作用，链接安装、回滚、停用、启用和卸载'
   const { logo } = JSON.parse(fs.readFileSync(join(installed, 'plugin.json'), 'utf8'))
   assert.equal(logo, 'assets/logo.svg')
   assert.deepEqual(fs.readFileSync(join(installed, logo)), fs.readFileSync(join('plugin', logo)))
+  const alias = join(root, 'linked plugin')
+  fs.symlinkSync(installed, alias, 'junction')
+  const listed = execFileSync(
+    process.execPath,
+    [join(alias, 'skills/dsh/scripts/launch.mjs'), 'list-options'],
+    {
+      env,
+      encoding: 'utf8',
+    },
+  )
+  assert.ok(JSON.parse(listed).models.length)
   assert.ok(!fs.existsSync('plugin/.node-path'))
   const db = new StateStore(env.AGY_DSH_HOME)
   const b = db.bind('x', { workspace: dir, root, mode: 'delegate' }).binding

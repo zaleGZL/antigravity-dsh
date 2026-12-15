@@ -11,6 +11,7 @@ export type Target = {
   session?: string
   mode: 'delegate' | 'antigravity-only'
   route?: Route
+  explicitRoute?: boolean
   title?: string
   alias?: string
 }
@@ -26,6 +27,13 @@ export type State =
   | 'error'
   | 'cancelled'
   | 'interrupted'
+export type Progress = {
+  events: number
+  tools: number
+  last_event: string
+  last_text?: string
+  last_at: number
+}
 export type Run = {
   rid: string
   bid: string
@@ -46,6 +54,7 @@ export type Run = {
   plan?: string
   reason?: string
   stage?: string
+  progress?: Progress
   summary?: string
   outcome?: string
   notify?: boolean
@@ -173,7 +182,10 @@ export class StateStore {
         revision: (old?.revision ?? 0) + 1,
         workspace: directory(target.workspace),
       }
-      if (b.mode === 'antigravity-only') delete b.route
+      if (b.mode === 'antigravity-only') {
+        delete b.route
+        delete b.explicitRoute
+      }
       this.save(b)
       const receipt = id()
       this.db.prepare('INSERT INTO outbox VALUES(?,?,?,?)').run(receipt, b.bid, 'bind', '')
@@ -271,13 +283,13 @@ export class StateStore {
       if (!active(next)) next.ended = Date.now()
       if (patch.message)
         this.db
-          .prepare('INSERT INTO receipts VALUES(?,?,?)')
+          .prepare('INSERT OR REPLACE INTO receipts VALUES(?,?,?)')
           .run(rid, hash(next.root) + '/' + next.session, patch.message)
       return this.saveRun(next)
     })
   }
   attach(b: Binding, rid: string, sid: string, workspace = b.workspace) {
-    this.transaction(() => {
+    return this.transaction(() => {
       const r = this.run(b, rid)
       check(active(r) && r.op !== 'review' && r.session === sid, '会话归属冲突')
       const cur = this.binding(b.conv, b.bid)
@@ -287,6 +299,36 @@ export class StateStore {
         cur.revision++
         this.save(cur)
       }
+      return cur
+    })
+  }
+  fallback(b: Binding, rid: string, sid: string, stage: string, restoreSession?: string | null) {
+    return this.transaction(() => {
+      const r = this.run(b, rid)
+      if (r.state === 'stopping' || r.state === 'cancelled') throw new Failure('CANCELLED', '用户取消', 130)
+      check(r.state === 'starting' || r.state === 'running', '当前状态无法回退模型')
+      const cur = this.binding(b.conv, b.bid)
+      if (r.session && r.session !== sid) {
+        this.db.prepare('DELETE FROM leases WHERE rid=? AND key=?').run(rid, 'sid:' + r.root + '/' + r.session)
+        this.db.prepare('INSERT OR IGNORE INTO leases VALUES(?,?)').run('sid:' + r.root + '/' + sid, rid)
+        if (restoreSession !== undefined && cur.session === r.session) {
+          if (restoreSession === null) delete cur.session
+          else cur.session = restoreSession
+          cur.revision++
+          this.save(cur)
+        }
+      }
+      this.db.prepare('DELETE FROM receipts WHERE rid=?').run(rid)
+      this.saveRun({
+        ...r,
+        session: sid,
+        state: 'starting',
+        attempted: false,
+        message: undefined,
+        stage,
+        updated: Date.now(),
+      })
+      return cur
     })
   }
   acquire(b: Binding, rid: string) {

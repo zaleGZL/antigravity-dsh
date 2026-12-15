@@ -271,7 +271,8 @@
         run,
         cursor = 0,
         first = 0,
-        zoom = 1
+        zoom = 1,
+        routeCustomized = false
       const describe = {
         queued: '等待写权',
         starting: '正在启动',
@@ -356,6 +357,7 @@
         $('mode').value = binding?.mode || 'delegate'
         $('mode').onchange()
         const route = binding?.route || options.defaultRoute
+        routeCustomized = !!binding?.explicitRoute
         const providers = [...new Set(options.models.map((m) => m.provider))]
         set(
           $('provider'),
@@ -424,6 +426,7 @@
           ? [
               describe[run.state],
               run.delivery,
+              run.state === 'running' && run.stage && run.stage !== run.delivery ? run.stage : '',
               Math.floor(run.elapsed_ms / 1000) + ' 秒',
               s.usage ? (s.usage.tokens ?? '未知') + ' Token' + (s.usage.incomplete ? '（不完整）' : '') : '',
               run.question?.detail || run.reason || '',
@@ -521,11 +524,14 @@
         if (route?.effort && [...$('effort').options].some((o) => o.value === route.effort))
           $('effort').value = route.effort
       }
-      $('provider').onchange = () =>
+      $('provider').onchange = (e) => {
+        if (e?.isTrusted) routeCustomized = true
         selectModels(
           options.defaultRoute?.provider === $('provider').value ? options.defaultRoute : undefined,
         )
-      $('model').onchange = () => {
+      }
+      $('model').onchange = (e) => {
+        if (e?.isTrusted) routeCustomized = true
         const model = options.models.find(
           (m) => m.provider === $('provider').value && m.model === $('model').value,
         )
@@ -535,6 +541,9 @@
         $('routeHint').textContent = model
           ? (model.images ? '支持文字和图片' : '仅支持文字') + ' · 响应速度由服务商决定'
           : options.modelError || '原模型已不可用，请重新选择服务商和模型'
+      }
+      $('effort').onchange = (e) => {
+        if (e?.isTrusted) routeCustomized = true
       }
       $('mode').onchange = () => ($('route').hidden = $('mode').value !== 'delegate')
       $('project').onchange = guard(() => list(true))
@@ -556,13 +565,25 @@
       })
       click('bind', async () => {
         const keys = ['project', 'session', 'mode']
+        const extra = {}
         if ($('mode').value === 'delegate') {
           if (!$('provider').value || !$('model').value) throw Error('请选择可用的服务商和模型')
-          keys.push('provider', 'model', 'effort')
+          const sameDefault =
+            !routeCustomized &&
+            options.defaultRoute &&
+            $('provider').value === options.defaultRoute.provider &&
+            $('model').value === options.defaultRoute.model &&
+            ($('effort').value || '') === (options.defaultRoute.effort || '')
+          if (sameDefault) extra.autoRoute = '1'
+          else keys.push('provider', 'model', 'effort')
         }
         $('bind').disabled = true
         try {
-          const data = await api('bind', Object.fromEntries(keys.map((k) => [k, $(k).value])), true)
+          const data = await api(
+            'bind',
+            { ...Object.fromEntries(keys.map((k) => [k, $(k).value])), ...extra },
+            true,
+          )
           binding = data.binding
           receipt = data.receipt
           config()

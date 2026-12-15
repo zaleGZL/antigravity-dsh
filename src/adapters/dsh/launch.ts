@@ -93,23 +93,40 @@ export function launch(
         '检测到可能改变路由的 .env，请先核对',
       )
   }
-  const allowed = [
-    'persona',
-    'tool-fs',
-    'tool-fs-search',
-    'tool-ask-user',
-    ...(!review && process.platform !== 'win32' ? ['tool-bash'] : []),
+  const plugins: any[] = [
+    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'You are a coding agent.' } },
+    { id: 'time-context', name: '@deepseek-ai/dsh-time-context', config: {} },
+    { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: {} },
+    {
+      id: 'tool-fs-search',
+      name: '@deepseek-ai/dsh-tool-fs-search',
+      config: { sampleOverCapGlobResults: false },
+    },
+    { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user', config: {} },
+    {
+      id: 'compaction',
+      name: 'cordis:group',
+      group: true,
+      isolate: { compaction: true, toolResultPruner: true },
+      config: [
+        { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+        {
+          id: 'tool-result-pruner',
+          name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+          config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+        },
+      ],
+    },
   ]
-  const plugins = allowed.map((id) => ({
-    id,
-    name: '@deepseek-ai/dsh-' + id,
-    config:
-      id === 'persona'
-        ? { prefix: 'You are a coding agent.' }
-        : id === 'tool-fs-search'
-          ? { sampleOverCapGlobResults: false }
-          : {},
-  }))
+  if (!review) {
+    if (process.platform !== 'win32')
+      plugins.push({ id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', config: {} })
+    plugins.push({
+      id: 'tool-web',
+      name: '@deepseek-ai/dsh-tool-web',
+      config: { fetch: true, searchTimeoutMs: 60000 },
+    })
+  }
   const patch: any[] = [
     'hmr',
     'schedule',

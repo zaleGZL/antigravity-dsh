@@ -2,8 +2,39 @@ import { redact } from '../../core/common.js'
 import { textBlocks } from './history.js'
 import type { HarnessNotification } from '@deepseek-ai/dsh-sdk-client'
 
-export type Evidence = { tool: string; command?: string; ok?: boolean; exit?: number; reason?: string }
+export type Evidence = {
+  tool: string
+  command?: string
+  ok?: boolean
+  exit?: number
+  denied?: boolean
+  reason?: string
+}
 export type PublicEvent = { kind: string; text: string; seq: number; session: string; time: number }
+function toolLabel(name: string, rawArgs: unknown) {
+  if (typeof rawArgs !== 'string') return name
+  try {
+    const parsed = JSON.parse(rawArgs)
+    if (name === 'web_search' && Array.isArray(parsed.queries))
+      return 'web_search ' + redact(parsed.queries.join(' | ')).slice(0, 200)
+    if (name === 'web_fetch' && typeof parsed.url === 'string')
+      return 'web_fetch ' + redact(parsed.url).slice(0, 200)
+    const target = parsed.file_path ?? parsed.path
+    if (typeof target === 'string') return name + ' ' + redact(target).slice(0, 200)
+  } catch {}
+  return name
+}
+function failureReason(text: string) {
+  const trimmed = text.trim()
+  if (!trimmed) return '缺少成功证据'
+  const errIdx = trimmed.indexOf('[stderr]')
+  if (errIdx >= 0) {
+    const errPart = trimmed.slice(errIdx)
+    return errPart.length <= 250 ? errPart : errPart.slice(0, 80) + ' … ' + errPart.slice(-165)
+  }
+  if (trimmed.length <= 250) return trimmed
+  return '…' + trimmed.slice(-249)
+}
 export class Timeline {
   seen = new Set<string>()
   children = new Set<string>()
@@ -20,6 +51,7 @@ export class Timeline {
     public message: string,
     public emit: (e: PublicEvent) => void,
     public exitCode?: (call: string) => number | undefined,
+    public isDenied?: (call: string) => boolean,
   ) {}
   accept({ method, params: p }: HarnessNotification) {
     if (!this.received && method !== 'session.event') return
@@ -58,7 +90,7 @@ export class Timeline {
         }
       }
       this.tools.set(sid + ':' + d.callId, tool)
-      emit('tool', tool.command || tool.tool)
+      emit('tool', tool.command || toolLabel(d.name, d.arguments))
     }
     if (type === 'tool/result') {
       const m = d.message
@@ -74,8 +106,13 @@ export class Timeline {
           text.match(/\[exit code: (-?\d+)\]/)?.[1]
         if (code != null) evidence.exit = Number(code)
       }
-      evidence.ok = !m.isError && (!evidence.command || evidence.exit === 0)
-      if (!evidence.ok) evidence.reason = text.slice(0, 250) || '缺少成功证据'
+      const deniedByGuard = this.isDenied?.(m.toolCallId) === true
+      const deniedByText =
+        !!m.isError &&
+        /超出本次任务权限|permission|sandbox|denied|rejected|read-only|not allowed|forbidden/i.test(text)
+      if (deniedByGuard || deniedByText) evidence.denied = true
+      evidence.ok = !evidence.denied && !m.isError && (!evidence.command || evidence.exit === 0)
+      if (!evidence.ok) evidence.reason = failureReason(text)
       emit('result', evidence.tool + (evidence.ok ? ' 成功' : ' 受阻 ') + (evidence.reason || ''))
     }
     if (type === 'assistant/message') {

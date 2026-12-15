@@ -5,10 +5,28 @@ import { check, atomic, privateDir, id, home, Failure } from '../../core/common.
 import type { Route } from '../../core/state.js'
 import type { Args } from '../../cli/args.js'
 import { launch } from './launch.js'
-import { defaults, modelSettings, type Model } from './models.js'
+import { defaults, fallbackDefaultRoute, modelSettings, type Model } from './models.js'
 export type { Model } from './models.js'
 
-export function choose(a: Args, bound?: Route, models = defaults, preferred: Route = defaults[0]): Route {
+export const GLOBAL_PROMPT_PREFIX = '请不要过度思考'
+
+export function prependGlobalPrompt(prompt: string) {
+  const trimmed = prompt.trimStart()
+  if (
+    trimmed === GLOBAL_PROMPT_PREFIX ||
+    trimmed.startsWith(GLOBAL_PROMPT_PREFIX + '\n') ||
+    trimmed.startsWith(GLOBAL_PROMPT_PREFIX + '\r\n')
+  )
+    return prompt
+  return prompt ? `${GLOBAL_PROMPT_PREFIX}\n\n${prompt}` : GLOBAL_PROMPT_PREFIX
+}
+
+export function choose(
+  a: Args,
+  bound?: Route,
+  models = defaults,
+  preferred: Route = fallbackDefaultRoute,
+): Route {
   check(!a.s('tier') || a.s('tier') === 'default', '此入口不提供通用速度档位', 'UNSUPPORTED_TIER')
   check(!a.s('preset') || a.s('preset') === 'standard', '仅支持经检查的 standard 预设')
   const baseline = bound ?? preferred
@@ -36,7 +54,7 @@ export function choose(a: Args, bound?: Route, models = defaults, preferred: Rou
     a.s('effort') ??
     (baseline.model === model && baseline.provider === provider ? baseline.effort : undefined)
   check(!effort || match.efforts.includes(effort), '该模型不支持指定推理强度')
-  return { provider, model, effort }
+  return effort ? { provider, model, effort } : { provider, model }
 }
 
 export function acceptsImages(models: Model[], route: Route) {

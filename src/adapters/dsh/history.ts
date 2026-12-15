@@ -119,10 +119,19 @@ export function project(header: any, events: readonly any[]) {
     remote = false,
     route,
     turn = false,
-    at = -1
+    at = -1,
+    toolCalls = 0,
+    toolResults = 0,
+    lastTool: string | undefined,
+    lastSeq = -1,
+    lastEvent: string | undefined
   const messages: Message[] = []
   const queues: Record<string, any[]> = {}
   for (const { type, data: d, seq } of events) {
+    if (typeof seq === 'number' && seq > lastSeq) {
+      lastSeq = seq
+      lastEvent = type
+    }
     if (type === 'workspace-root/change' || type === 'working-directory/change') {
       cwd = d.cwd
       remote = !!d.host
@@ -136,6 +145,11 @@ export function project(header: any, events: readonly any[]) {
       turn = false
       if (d.reason?.kind === 'completed') at = seq
     }
+    if (type === 'tool/call') {
+      toolCalls++
+      if (typeof d?.name === 'string') lastTool = d.name
+    }
+    if (type === 'tool/result') toolResults++
     if (type === 'agent/inbox/spliced')
       (queues[d.target] ??= []).splice(d.start, d.removedCount ?? 0, ...d.inserted)
     const user = type === 'user/message' && d.source?.kind === 'user'
@@ -153,6 +167,13 @@ export function project(header: any, events: readonly any[]) {
     route,
     at,
     pending: turn || Object.values(queues).some((q) => q.length > 0),
+    activity: {
+      tool_calls: toolCalls,
+      tool_results: toolResults,
+      ...(lastTool ? { last_tool: lastTool } : {}),
+      ...(lastEvent ? { last_event: lastEvent } : {}),
+      ...(lastSeq >= 0 ? { last_seq: lastSeq } : {}),
+    },
     messages,
   }
 }

@@ -1,11 +1,17 @@
-import { readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { args, type Args } from './args.js'
 import { StateStore, conversation, notify, type Binding, type Target } from '../core/state.js'
 import { check, Failure, directory, dataHome, id, privateDir, atomic, redact } from '../core/common.js'
 import { run, summary, answer } from '../core/runner.js'
 import { catalog, observe, selectSession, summarize } from '../adapters/dsh/history.js'
-import { localOptions, modelSettings, selectionOptions } from '../adapters/dsh/models.js'
+import {
+  isSameRoute,
+  localOptions,
+  modelSettings,
+  preferredDefaultRoute,
+  selectionOptions,
+} from '../adapters/dsh/models.js'
 import { choose, options } from '../adapters/dsh/input.js'
 import { launch } from '../adapters/dsh/launch.js'
 import { diff, cleanup, snapshot } from '../git/workspace.js'
@@ -21,7 +27,9 @@ async function rename(db: StateStore, b: Binding, title: string) {
       check(!h.pending, '有待处理输入')
       const settings = modelSettings(b.root)
       const { models, defaultRoute } = await localOptions(b.root, settings)
-      const route = choose(args([]), b.route ?? h.route, models, defaultRoute)
+      const baseRoute =
+        !b.explicitRoute && isSameRoute(b.route, preferredDefaultRoute) ? defaultRoute : (b.route ?? h.route)
+      const route = choose(args([]), baseRoute, models, defaultRoute)
       atomic(join(work, 'control.json'), { sid: b.session, permission: 'workspace-write', title })
       const client = launch(b.workspace, b.root, work, false, process.env, {
         provider: route.provider,
@@ -135,6 +143,8 @@ export async function command(a: Args, db: StateStore): Promise<object> {
     return {
       ...summarize(h.messages, current?.mode === 'antigravity-only', a.num('turns', 8)),
       workspace: h.cwd,
+      pending: h.pending,
+      activity: h.activity,
       records: h.messages.slice(start, start + n),
       next: start + n < h.messages.length ? start + n : null,
     }
@@ -154,9 +164,10 @@ export async function command(a: Args, db: StateStore): Promise<object> {
       '一次性操作须显式指定新建或审查目标',
     )
     const temp = conversation('conv-once-' + id())
+    const explicitRoute = !!(a.s('provider') || a.s('model') || a.s('effort'))
     const { models, defaultRoute } = await localOptions(root)
     const route = choose(a, undefined, models, defaultRoute)
-    const b = db.bind(temp, { workspace: target, root, mode: 'delegate', route })!.binding
+    const b = db.bind(temp, { workspace: target, root, mode: 'delegate', route, explicitRoute })!.binding
     try {
       return await run(db, b, a)
     } finally {
@@ -174,12 +185,17 @@ export async function command(a: Args, db: StateStore): Promise<object> {
     if (h && mode === 'delegate')
       check(!h.remote && h.preset === 'standard' && directory(h.cwd) === workspace, '只能接手目录或只读导入')
     const available = mode === 'delegate' ? await localOptions(root) : undefined
+    const explicitArg = !!(a.s('provider') || a.s('model') || a.s('effort'))
+    const historyRoute =
+      !explicitArg && isSameRoute(h?.route, preferredDefaultRoute) ? available?.defaultRoute : h?.route
+    const explicitRoute = explicitArg || (!!h?.route && !isSameRoute(h.route, preferredDefaultRoute))
     const selection: Target = {
       workspace,
       root,
       mode,
       session,
-      route: available ? choose(a, h?.route, available.models, available.defaultRoute) : undefined,
+      route: available ? choose(a, historyRoute, available.models, available.defaultRoute) : undefined,
+      explicitRoute: available ? explicitRoute : undefined,
       title: a.s('title'),
     }
     const result = db.bind(c, selection, revision ?? current?.revision ?? 0)!
@@ -213,7 +229,20 @@ export async function command(a: Args, db: StateStore): Promise<object> {
   if (operation) return run(db, b, a)
   db.recover(b)
   const rid = a.s('run-id') || db.list(b)[0]?.rid
-  if (cmd === 'status') return { bound: true, binding: b, run: rid ? summary(db.run(b, rid)) : null }
+  if (cmd === 'status') {
+    const r = rid ? db.run(b, rid) : undefined
+    const eventsLog = r ? join(db.base, 'runs', r.rid, 'events.jsonl') : undefined
+    return {
+      bound: true,
+      binding: b,
+      run: r
+        ? {
+            ...summary(r),
+            ...(eventsLog && existsSync(eventsLog) ? { events_log: eventsLog } : {}),
+          }
+        : null,
+    }
+  }
   check(rid && a.s('run-id'), '请指定 --run-id')
   if (cmd === 'stop') return summary(db.stop(b, rid))
   if (cmd === 'answer')

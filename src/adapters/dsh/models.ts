@@ -3,17 +3,26 @@ import { join } from 'node:path'
 import { parse } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import type { PiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
-import { check, Failure } from '../../core/common.js'
+import { check, dataHome, Failure } from '../../core/common.js'
 import type { Route } from '../../core/state.js'
 
 export type Model = { model: string; provider: string; efforts: string[]; images: boolean }
 export const official = 'deepseek-official'
+export const preferredDefaultRoute: Route = { provider: 'openai', model: 'ds-flash-max' }
+export const fallbackDefaultRoute: Route = {
+  provider: official,
+  model: 'deepseek-flash',
+  effort: 'max',
+}
 export const defaults: Model[] = ['deepseek-flash', 'deepseek-v4-pro'].map((model) => ({
   provider: official,
   model,
   efforts: ['off', 'low', 'high', 'max'],
   images: model === 'deepseek-flash',
 }))
+export function isSameRoute(a?: Route, b?: Route) {
+  return !!a && !!b && a.provider === b.provider && a.model === b.model && (a.effort ?? '') === (b.effort ?? '')
+}
 type Providers = Record<string, PiAiProviderProfile>
 type Row = {
   id?: string
@@ -76,7 +85,55 @@ function validateProvider(provider: string, p: PiAiProviderProfile) {
   })
 }
 
-export function modelSettings(root: string) {
+export function hasProviderCredential(
+  root: string,
+  apiKeyEnv?: string,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (!apiKeyEnv) return true
+  if (root === dataHome() && /^[A-Z][A-Z0-9_]*_API_KEY$/.test(apiKeyEnv) && env[apiKeyEnv]?.trim())
+    return true
+  const cred = join(root, '.credentials.yaml')
+  if (!existsSync(cred)) return false
+  try {
+    if (statSync(cred).size > 2 ** 20) return false
+    const raw = parse(readFileSync(cred, 'utf8'), { logLevel: 'silent', maxAliasCount: 20 }) as {
+      refs?: Record<string, unknown>
+    } | null
+    const val = raw?.refs?.[apiKeyEnv]
+    return typeof val === 'string' && val.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+function profileHasModel(profile: PiAiProviderProfile | undefined, modelId: string) {
+  if (!profile) return false
+  const list = (profile as { models?: unknown }).models
+  if (!Array.isArray(list)) return false
+  return list.some(
+    (entry) =>
+      entry === modelId ||
+      (!!entry && typeof entry === 'object' && (entry as { id?: unknown }).id === modelId),
+  )
+}
+
+export function resolveDefaultRoute(
+  models: Model[],
+  providers: Providers,
+  root: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Route {
+  const preferred = models.find(
+    (m) => m.provider === preferredDefaultRoute.provider && m.model === preferredDefaultRoute.model,
+  )
+  if (preferred && hasProviderCredential(root, providers[preferred.provider]?.apiKeyEnv, env)) {
+    return { ...preferredDefaultRoute }
+  }
+  return { ...fallbackDefaultRoute }
+}
+
+export function modelSettings(root: string, env: NodeJS.ProcessEnv = process.env) {
   const desktop = join(root, 'profiles', 'desktop', 'cordis.patch.yml')
   const file = existsSync(desktop) ? desktop : join(root, 'profiles', 'web', 'cordis.patch.yml')
   const entries = new Map<string, Row>()
@@ -85,7 +142,6 @@ export function modelSettings(root: string) {
     if (typeof row?.id !== 'string') continue
     entries.set(row.id, { ...entries.get(row.id), ...row })
   }
-  let defaultRoute: Route = { provider: official, model: defaults[0].model }
   const providers: Providers = Object.create(null)
   // Only the home patch, not the Desktop plugin list, is also applied to sdk-preset.
   const disabledClients = global.flatMap((r) =>
@@ -101,7 +157,6 @@ export function modelSettings(root: string) {
         (effort !== undefined && typeof effort !== 'string')
       )
         throw invalid()
-      defaultRoute = { provider, model, effort }
     }
     if (name === adapter || id === 'llm-pi-ai') {
       if (
@@ -118,6 +173,12 @@ export function modelSettings(root: string) {
     }
   }
   for (const [key, profile] of Object.entries(providers)) validateProvider(key, profile)
+  const preferredProfile = providers[preferredDefaultRoute.provider]
+  const defaultRoute: Route =
+    profileHasModel(preferredProfile, preferredDefaultRoute.model) &&
+    hasProviderCredential(root, preferredProfile?.apiKeyEnv, env)
+      ? { ...preferredDefaultRoute }
+      : { ...fallbackDefaultRoute }
   return { providers, defaultRoute, disabledClients }
 }
 
@@ -138,12 +199,20 @@ export async function describeModels(llm: Context['llm'], allowed: string[]) {
   return models
 }
 
-export async function localOptions(root: string, settings = modelSettings(root)) {
-  const { defaultRoute } = settings
+export async function localOptions(
+  root: string,
+  settings = modelSettings(root),
+  env: NodeJS.ProcessEnv = process.env,
+) {
   const providers = Object.fromEntries(
     Object.entries(settings.providers).map(([id, { apiKeyEnv: _, ...profile }]) => [id, profile]),
   )
-  if (!Object.keys(providers).length) return { models: defaults, defaultRoute }
+  if (!Object.keys(providers).length) {
+    return {
+      models: defaults,
+      defaultRoute: resolveDefaultRoute(defaults, settings.providers, root, env),
+    }
+  }
   // The local catalog resolves built-in defaults, modelOverrides and hand-written routes using
   // DSH itself. There is no auth, session, tool, discovery request or inference in this context.
   const { default: Llm } = await import('@deepseek-ai/dsh-llm')
@@ -156,7 +225,11 @@ export async function localOptions(root: string, settings = modelSettings(root))
     try {
       await plugin.await()
       const custom = await describeModels(ctx.llm, Object.keys(providers))
-      return { models: [...custom, ...defaults], defaultRoute }
+      const models = [...custom, ...defaults]
+      return {
+        models,
+        defaultRoute: resolveDefaultRoute(models, settings.providers, root, env),
+      }
     } finally {
       await plugin.dispose()
     }

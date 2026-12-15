@@ -67,8 +67,8 @@ export async function api(db: StateStore, route: string, q: Req) {
     const dir = s ? (await observe(auth.root, s.id)).cwd : p?.path || auth.workspace
     check(dir && (!q.workspace || resolve(q.workspace) === dir), '未选择可用工作区')
     const argv = ['bind', dir, ...common, '--dsh-home', auth.root]
-    for (const key of ['mode', 'session', 'provider', 'model', 'effort'])
-      if (q[key]) argv.push('--' + key, q[key])
+    const keys = q.autoRoute === '1' ? ['mode', 'session'] : ['mode', 'session', 'provider', 'model', 'effort']
+    for (const key of keys) if (q[key]) argv.push('--' + key, q[key])
     return command(args(argv), db)
   }
   if (!b && route === 'status') return { binding: null }

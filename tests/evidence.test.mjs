@@ -11,7 +11,7 @@ import { StateStore } from '../plugin/runtime/core/state.js'
 import { ask, answer, prune } from '../plugin/runtime/core/runner.js'
 import { Timeline } from '../plugin/runtime/adapters/dsh/events.js'
 import { launch } from '../plugin/runtime/adapters/dsh/launch.js'
-import { choose, input } from '../plugin/runtime/adapters/dsh/input.js'
+import { choose, input, prependGlobalPrompt } from '../plugin/runtime/adapters/dsh/input.js'
 import { project, summarize, registry, selectSession } from '../plugin/runtime/adapters/dsh/history.js'
 import { redact } from '../plugin/runtime/core/common.js'
 
@@ -129,6 +129,10 @@ test('A06 路由、正文、图片和启动配置', async (t) => {
   const prompt = input(args(['execute', '--prompt', text, '--image', img, '--image', img]), route)
   assert.equal(prompt.text, text)
   assert.equal(prompt.images.length, 2)
+  assert.equal(prependGlobalPrompt('hello'), '请不要过度思考\n\nhello')
+  assert.equal(prependGlobalPrompt('请不要过度思考\n\nhello'), '请不要过度思考\n\nhello')
+  assert.equal(prependGlobalPrompt('请不要过度思考'), '请不要过度思考')
+  assert.equal(prependGlobalPrompt(''), '请不要过度思考')
   assert.throws(() => input(args(['execute', '--input', img, '--prompt', 'a']), route))
   assert.throws(() =>
     input(args(['execute', '--prompt', 'x', '--image', img]), { ...route, model: 'deepseek-v4-pro' }),
@@ -247,4 +251,112 @@ test('A07 关联失败保留子 ID，重试不再创建新会话', async (t) => 
   await apply(ctx, { work: root })
   assert.equal(forks, 1)
   assert.deepEqual(owner.sessionIds, ['parent', 'child'])
+})
+test('恢复性中间失败、报错截取与会话工具活动统计', () => {
+  const emitted = []
+  const timeline = new Timeline(
+    's',
+    'm',
+    (e) => emitted.push(e),
+    (id) => (id === 'c1' ? 1 : id === 'c2' ? 0 : undefined),
+    (id) => id === 'c-denied',
+  )
+  const emit = (seq, type, data) =>
+    timeline.accept({ method: 'session.event', params: { sessionId: 's', event: { seq, type, data } } })
+  emit(1, 'agent/inbox/spliced', { inserted: [{ id: 'm' }] })
+  emit(2, 'turn/start', { turn: 1 })
+  emit(3, 'tool/call', { callId: 'c1', name: 'bash', arguments: JSON.stringify({ command: 'curl https://x' }) })
+  emit(4, 'tool/result', {
+    message: {
+      toolCallId: 'c1',
+      isError: false,
+      content: [{ type: 'text', text: 'A'.repeat(300) + '\n[stderr]\ncurl: (28) timeout\n[exit code: 1]' }],
+    },
+  })
+  emit(5, 'tool/call', {
+    callId: 'c-web',
+    name: 'web_fetch',
+    arguments: JSON.stringify({ url: 'https://openai.com/news/' }),
+  })
+  emit(6, 'tool/result', {
+    message: { toolCallId: 'c-web', isError: false, content: [{ type: 'text', text: 'Fetched ok' }] },
+  })
+  emit(7, 'tool/call', { callId: 'c2', name: 'bash', arguments: JSON.stringify({ command: 'printf ok' }) })
+  emit(8, 'tool/result', {
+    message: { toolCallId: 'c2', isError: false, content: [{ type: 'text', text: 'ok' }] },
+  })
+  emit(9, 'assistant/message', { message: { content: [{ type: 'text', text: '已完成' }] } })
+  emit(10, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const res = timeline.result()
+  assert.match(res.tools[0].reason, /curl: \(28\) timeout/)
+  assert.doesNotMatch(res.tools[0].reason, /^AAAA/)
+  assert.ok(emitted.some((e) => e.kind === 'tool' && e.text.includes('web_fetch https://openai.com/news/')))
+  const g1 = grade(res, undefined)
+  assert.equal(g1.status, 'completed')
+  assert.deepEqual(g1.issues, [])
+  assert.equal(g1.recovered_issues.length, 1)
+  // Review mode never ignores a tool failure.
+  assert.equal(grade(res, undefined, undefined, false, true).status, 'blocked')
+  // Denied tool failure never recovers.
+  const deniedRes = {
+    ...res,
+    tools: [
+      { tool: 'bash', command: 'rm -rf /', ok: false, denied: true, reason: '超出本次任务权限' },
+      { tool: 'bash', command: 'printf ok', ok: true, exit: 0 },
+    ],
+  }
+  assert.equal(grade(deniedRes, undefined).status, 'blocked')
+  // Failed test only recovers when a later test passes, not after an unrelated command.
+  const unrecoveredTest = {
+    ...res,
+    tools: [
+      { tool: 'bash', command: 'npm test', ok: false, exit: 1, reason: '1 failing' },
+      { tool: 'bash', command: 'ls', ok: true, exit: 0 },
+    ],
+  }
+  assert.equal(grade(unrecoveredTest, undefined).status, 'blocked')
+  const tddPass = {
+    ...res,
+    tools: [
+      { tool: 'bash', command: 'npm test', ok: false, exit: 1, reason: '1 failing' },
+      { tool: 'edit', ok: true },
+      { tool: 'bash', command: 'npm test', ok: true, exit: 0 },
+    ],
+  }
+  assert.equal(grade(tddPass, undefined).status, 'completed')
+  // Failed mutation only recovers after a later successful mutation.
+  const unrecoveredEdit = {
+    ...res,
+    tools: [
+      { tool: 'edit', ok: false, reason: 'not found' },
+      { tool: 'read', ok: true },
+    ],
+  }
+  assert.equal(grade(unrecoveredEdit, undefined).status, 'blocked')
+  const recoveredEdit = {
+    ...res,
+    tools: [
+      { tool: 'edit', ok: false, reason: 'not found' },
+      { tool: 'read', ok: true },
+      { tool: 'edit', ok: true },
+    ],
+  }
+  assert.equal(grade(recoveredEdit, undefined).status, 'completed')
+  // project() tracks in-flight tool activity without polluting messages.
+  const activeSession = project({ id: 'live', cwd: '/tmp' }, [
+    { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '查一下' }] } },
+    { seq: 2, type: 'turn/start', data: { turn: 1 } },
+    { seq: 3, type: 'tool/call', data: { name: 'web_fetch' } },
+    { seq: 4, type: 'tool/result', data: {} },
+    { seq: 5, type: 'tool/call', data: { name: 'bash' } },
+  ])
+  assert.equal(activeSession.messages.length, 1)
+  assert.equal(activeSession.pending, true)
+  assert.deepEqual(activeSession.activity, {
+    tool_calls: 2,
+    tool_results: 1,
+    last_tool: 'bash',
+    last_event: 'tool/call',
+    last_seq: 5,
+  })
 })

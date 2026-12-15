@@ -26,14 +26,23 @@ export async function apply(ctx: any, config: { work: string; providers: string[
     'write',
     'ask_user_question',
   ])
-  if (input.permission === 'workspace-write' && process.platform !== 'win32') allowed.add('bash')
+  if (input.permission === 'workspace-write') {
+    allowed.add('web_fetch')
+    allowed.add('web_search')
+    if (process.platform !== 'win32') allowed.add('bash')
+  }
   ctx.tools.guard((e: any) => {
-    if (e.host || !allowed.has(e.name) || e.arguments?.sandbox_permissions || e.arguments?.run_in_background)
+    if (e.host || !allowed.has(e.name) || e.arguments?.sandbox_permissions || e.arguments?.run_in_background) {
+      if (e.callId && (!e.agent || e.agent.session.id === input.sid))
+        atomic(file('denied-' + hash(e.callId)), 'guard')
       return '超出本次任务权限'
+    }
   })
   ctx.on('tools/result', (e: any, r: any) => {
-    if (e.name === 'bash' && e.agent?.session.id === input.sid && !r.isError) {
+    if (e.agent?.session.id !== input.sid) return
+    if (e.name === 'bash' && !r.isError) {
       const { exitCode, aborted, timedOut, signal, sandbox } = r.value ?? {}
+      if (sandbox?.denied) atomic(file('denied-' + hash(e.callId)), 'sandbox')
       if (Number.isInteger(exitCode) && !aborted && !timedOut && !signal && !sandbox?.denied)
         atomic(file('exit-' + hash(e.callId)), String(exitCode))
     }

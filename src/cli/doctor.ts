@@ -22,11 +22,11 @@ export function doctor(env = process.env, node = process.versions.node) {
   let route = 'DSH 模型设置无法解析，请运行 list-options 检查'
   let configured = existsSync(join(root, '.credentials.yaml'))
   try {
-    const { providers, defaultRoute } = modelSettings(root)
-    const { provider, model } = defaultRoute
+    const { providers, defaultRoute } = modelSettings(root, env)
+    const { provider, model, effort } = defaultRoute
     const ref = provider === official ? 'DEEPSEEK_API_KEY' : providers[provider]?.apiKeyEnv
     configured ||= !!(ref && env[ref])
-    route = `${provider} / ${model} · ${Object.keys(providers).length} 个自定义服务商，未联网`
+    route = `${provider} / ${model}${effort ? ' (' + effort + ')' : ''} · ${Object.keys(providers).length} 个自定义服务商，未联网`
     if (provider === official && env.DEEPSEEK_BASE_URL) route += '，需校验服务地址'
   } catch {
     // Keep the remaining diagnostics available with a malformed profile.

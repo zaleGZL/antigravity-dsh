@@ -12,8 +12,14 @@ import type { HarnessClient, HarnessNotification } from '@deepseek-ai/dsh-sdk-cl
 import { atomic, check, hash, directory, Failure, id, privateDir, redact, sleep } from './common.js'
 import { active, type Binding, type StateStore, type Run } from './state.js'
 import { checkPending, risk, waitForLease } from './workflow.js'
-import { localOptions, modelSettings } from '../adapters/dsh/models.js'
-import { choose, input, acceptsImages, type Model } from '../adapters/dsh/input.js'
+import {
+  fallbackDefaultRoute,
+  isSameRoute,
+  localOptions,
+  modelSettings,
+  preferredDefaultRoute,
+} from '../adapters/dsh/models.js'
+import { choose, input, acceptsImages, prependGlobalPrompt, type Model } from '../adapters/dsh/input.js'
 import { launch } from '../adapters/dsh/launch.js'
 import { selectSession } from '../adapters/dsh/history.js'
 import { forward } from '../adapters/dsh/owner.js'
@@ -41,6 +47,7 @@ export function summary(r: Run) {
     delivery: r.message ? '已送达' : r.attempted ? '待核对' : '未投递',
     retryable: !r.attempted && !active(r),
     stage: r.stage,
+    ...(r.progress ? { progress: r.progress } : {}),
     summary: r.summary,
     reason: r.reason,
     question: r.question,
@@ -116,9 +123,23 @@ export async function run(db: StateStore, b: Binding, a: Args) {
   const history = resume || fork ? await selectSession(b, a.s('session'), a.has('last'), output) : undefined
   check(!history?.pending || fork, '原会话有未处理的输入或轮次，请先核对')
   check(!fork || (history && history.at >= 0), '没有可供分叉的完整轮次')
+  const explicitArg = !!(a.s('provider') || a.s('model') || a.s('effort'))
+  const explicitRoute = explicitArg || !!b.explicitRoute
   const settings = modelSettings(b.root)
   const available = await localOptions(b.root, settings)
-  const route = choose(a, b.route ?? history?.route, available.models, available.defaultRoute)
+  const baseRoute =
+    !explicitRoute && isSameRoute(b.route, preferredDefaultRoute)
+      ? available.defaultRoute
+      : (b.route ?? history?.route)
+  let route = choose(a, baseRoute, available.models, available.defaultRoute)
+  const canFallback =
+    !explicitRoute &&
+    isSameRoute(route, preferredDefaultRoute) &&
+    available.models.some(
+      (m) => m.provider === fallbackDefaultRoute.provider && m.model === fallbackDefaultRoute.model,
+    )
+  let fellBack = false
+  const initialBindingSession = b.session ?? null
   const body = input(a, route, available.models)
   const plan = a.s('plan')
   if (!review && risk(body.text, a.s('risk'))) check(plan, '需要先提交方案并取得批准', 'PLAN_REQUIRED')
@@ -154,7 +175,28 @@ export async function run(db: StateStore, b: Binding, a: Args) {
   let client: HarnessClient | undefined,
     dir = b.workspace,
     closing = false,
-    completed = false
+    completed = false,
+    eventCount = 0,
+    toolCount = 0,
+    dirty = false,
+    lastFlush = 0,
+    liveStage: string | undefined,
+    liveProgress: Run['progress']
+  const preview = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 120)
+  const stageFor = (e: import('../adapters/dsh/events.js').PublicEvent, tools: number) => {
+    if (e.kind === 'turn') return '执行中'
+    if (e.kind === 'tool') return `工具 #${tools}: ${preview(e.text).slice(0, 80)}`
+    if (e.kind === 'result') return `工具 #${tools} ${preview(e.text).slice(0, 80)}`
+    if (e.kind === 'assistant') return '生成回复'
+    if (e.kind === 'end') return '轮次已结束'
+    return e.kind
+  }
+  const flushProgress = (force = false) => {
+    if (!dirty || (!force && Date.now() - lastFlush < 500)) return
+    dirty = false
+    lastFlush = Date.now()
+    update({ ...(liveStage ? { stage: liveStage } : {}), ...(liveProgress ? { progress: liveProgress } : {}) })
+  }
   const stop = () => {
     if (!completed) {
       closing = true
@@ -167,6 +209,7 @@ export async function run(db: StateStore, b: Binding, a: Args) {
   const timer = setInterval(() => {
     const cur = db.run(b, rid)
     if (cur.state === 'stopping' || cur.state === 'cancelled') stop()
+    else if (dirty) flushProgress(true)
     else if (Date.now() - cur.updated > 3000) update({})
   }, 300)
   try {
@@ -188,17 +231,19 @@ export async function run(db: StateStore, b: Binding, a: Args) {
         JSON.stringify(scope) +
         '\n'
       : ''
-    const prompt = instructions + body.text + (schema?.prompt ?? '')
+    const prompt = prependGlobalPrompt(instructions + body.text + (schema?.prompt ?? ''))
     const permission = review ? 'read-only' : 'workspace-write'
     check(!review || process.platform !== 'win32', '此平台尚未验证只读边界')
-    atomic(file('control.json'), {
-      permission,
-      sid,
-      title: !review && !resume ? b.title : undefined,
-      parent: fork ? history!.id : undefined,
-      at,
-      reuse: !!reuse,
-    })
+    const writeControl = (reuseFork = !!reuse, skipFork = false) =>
+      atomic(file('control.json'), {
+        permission,
+        sid,
+        title: !review && !resume ? b.title : undefined,
+        parent: fork && !skipFork ? history!.id : undefined,
+        at,
+        reuse: reuseFork,
+      })
+    writeControl()
     for (;;) {
       await waitForLease(db, b, rid, until)
       try {
@@ -207,6 +252,18 @@ export async function run(db: StateStore, b: Binding, a: Args) {
         baseline = snapshot(dir)
         const emit = (e: import('../adapters/dsh/events.js').PublicEvent) => {
           appendFileSync(file('events.jsonl'), JSON.stringify(e) + '\n', { mode: 0o600 })
+          eventCount++
+          if (e.kind === 'tool') toolCount++
+          liveStage = stageFor(e, toolCount)
+          liveProgress = {
+            events: eventCount,
+            tools: toolCount,
+            last_event: e.kind,
+            last_text: preview(e.text),
+            last_at: e.time || Date.now(),
+          }
+          dirty = true
+          flushProgress()
           if (a.has('verbose')) console.error(e.kind, e.text)
         }
         let result =
@@ -214,88 +271,177 @@ export async function run(db: StateStore, b: Binding, a: Args) {
             ? await forward(db, b, rid, route, body.blocks(prompt), emit, a.has('quit-app-on-lock'))
             : undefined
         if (!result) {
-          client = launch(dir, b.root, work, review, process.env, {
-            provider: route.provider,
-            settings,
-            onUserQuestion: async (q, { signal }) => {
-              if (q.sessionId !== sid) return { cancelled: true }
-              const answer = await ask(db, b, rid, '问题', JSON.stringify(q.questions), signal)
-              if (!answer || signal.aborted) return { cancelled: true }
-              try {
-                const parsed = JSON.parse(answer)
-                if (Array.isArray(parsed.answers)) return parsed
-              } catch {}
-              return q.questions.length === 1
-                ? { answers: [{ id: q.questions[0].id, selected: [], custom: answer }] }
-                : { cancelled: true }
-            },
-          })
-          client.start()
-          client.onRequest(async (method, p) => {
-            if (method !== 'approval/request' || review || p.sessionId !== sid || !p.callId || !p.reason)
-              return { outcome: 'rejected' }
-            const choice = await ask(
-              db,
+          const tryFallback = async (attemptSent: boolean) => {
+            if (!canFallback || fellBack || closing) return false
+            const cur = db.run(b, rid)
+            if (cur.state === 'stopping' || cur.state === 'cancelled') return false
+            if (changes(baseline, snapshot(dir)).length > 0) return false
+            fellBack = true
+            await client?.close()
+            client = undefined
+            route = { ...fallbackDefaultRoute }
+            rmSync(file('verified.json'), { force: true })
+            if (!resume && !fork) {
+              sid = 'session-' + id()
+              writeControl(false, false)
+            } else if (fork) {
+              if (!attemptSent && existsSync(file('attached.json'))) {
+                writeControl(false, true)
+              } else if (!attemptSent && existsSync(file('forked.json'))) {
+                writeControl(true, false)
+              } else {
+                sid = 'session-' + id()
+                rmSync(file('forked.json'), { force: true })
+                rmSync(file('attached.json'), { force: true })
+                writeControl(false, false)
+              }
+            } else {
+              writeControl(false, false)
+            }
+            b = db.fallback(
               b,
               rid,
-              '审批',
-              JSON.stringify({ tool: p.toolName, reason: p.reason, call: p.callId }),
+              sid,
+              '默认模型不可用，正在切换 deepseek-flash (max)',
+              initialBindingSession,
             )
-            return { outcome: choice === 'allow' ? 'allowed-once' : 'rejected' }
-          })
-          await client.initialize({
-            cwd: dir,
-            provider: route.provider,
-            model: route.model,
-            reasoningEffort: route.effort as any,
-            approvalRequests: true,
-            capabilities: { userQuestions: true },
-          })
-          const models: Model[] = read('models.json')
-          choose(a, route, models)
-          check(!body.images.length || acceptsImages(models, route), '实际路由不接受图片')
-          const sub = client.subscribeSessionTree(sid)
-          if (fork)
-            check(
-              existsSync(file('attached.json')) && read('attached.json').sid === sid,
-              '分叉未完成，若已生成子会话请用 --reuse-run 核对关联',
-            )
-          if (resume || fork) await client.resumeSession(sid, { permissionMode: permission })
-          check(directory(await client.getWorkingDirectory(sid)) === dir, '实际目录已改变')
-          const verified = read('verified.json')
-          check(verified.sid === sid && verified.permission === permission, '无法核实权限')
-          if (!resume && b.title && !review) {
-            const { catalog } = await import('../adapters/dsh/history.js')
-            const titles = await catalog(b.root)
-            const native = titles.sessions.find((s) => s.id === sid)
-            if (b.title) check(native?.title === b.title.trim(), '标题未通过原生回读')
+            emit({
+              seq: 0,
+              time: Date.now(),
+              session: sid,
+              kind: 'turn',
+              text: '默认模型 openai / ds-flash-max 不可用，已切换为 deepseek-official / deepseek-flash (max)',
+            })
+            return true
           }
-          checkPending(db, b, rid)
-          if (plan) check(hash(readFileSync(plan)) === r.plan, '批准后方案已变化', 'PLAN_REQUIRED')
-          const sending = update({ attempted: true, stage: '等待收件回执' })
-          check(sending.state === 'starting', '任务已停止')
-          const message = await client.prompt(sid, body.blocks(prompt))
-          update({ message, state: 'running', stage: '已送达' })
-          if (!review) db.attach(b, rid, sid, dir)
-          const timeline = new Timeline(sid, message, emit, (call) => {
-            const p = file('exit-' + hash(call))
-            return existsSync(p) ? Number(readFileSync(p, 'utf8')) : undefined
-          })
-          const drain = () => {
-            let v: HarnessNotification | undefined
-            while ((v = sub.tryNext())) timeline.accept(v)
+          for (;;) {
+            let attemptSent = false
+            const startToolCount = toolCount
+            try {
+              client = launch(dir, b.root, work, review, process.env, {
+                provider: route.provider,
+                settings,
+                onUserQuestion: async (q, { signal }) => {
+                  if (q.sessionId !== sid) return { cancelled: true }
+                  const answer = await ask(db, b, rid, '问题', JSON.stringify(q.questions), signal)
+                  if (!answer || signal.aborted) return { cancelled: true }
+                  try {
+                    const parsed = JSON.parse(answer)
+                    if (Array.isArray(parsed.answers)) return parsed
+                  } catch {}
+                  return q.questions.length === 1
+                    ? { answers: [{ id: q.questions[0].id, selected: [], custom: answer }] }
+                    : { cancelled: true }
+                },
+              })
+              client.start()
+              client.onRequest(async (method, p) => {
+                if (method !== 'approval/request' || review || p.sessionId !== sid || !p.callId || !p.reason)
+                  return { outcome: 'rejected' }
+                const choice = await ask(
+                  db,
+                  b,
+                  rid,
+                  '审批',
+                  JSON.stringify({ tool: p.toolName, reason: p.reason, call: p.callId }),
+                )
+                return { outcome: choice === 'allow' ? 'allowed-once' : 'rejected' }
+              })
+              await client.initialize({
+                cwd: dir,
+                provider: route.provider,
+                model: route.model,
+                reasoningEffort: route.effort as any,
+                approvalRequests: true,
+                capabilities: { userQuestions: true },
+              })
+              const models: Model[] = read('models.json')
+              choose(a, route, models)
+              check(!body.images.length || acceptsImages(models, route), '实际路由不接受图片')
+              const sub = client.subscribeSessionTree(sid)
+              if (fork)
+                check(
+                  existsSync(file('attached.json')) && read('attached.json').sid === sid,
+                  '分叉未完成，若已生成子会话请用 --reuse-run 核对关联',
+                )
+              if (resume || fork) await client.resumeSession(sid, { permissionMode: permission })
+              check(directory(await client.getWorkingDirectory(sid)) === dir, '实际目录已改变')
+              const verified = read('verified.json')
+              check(verified.sid === sid && verified.permission === permission, '无法核实权限')
+              if (!resume && b.title && !review) {
+                const { catalog } = await import('../adapters/dsh/history.js')
+                const titles = await catalog(b.root)
+                const native = titles.sessions.find((s) => s.id === sid)
+                if (b.title) check(native?.title === b.title.trim(), '标题未通过原生回读')
+              }
+              checkPending(db, b, rid)
+              if (plan) check(hash(readFileSync(plan)) === r.plan, '批准后方案已变化', 'PLAN_REQUIRED')
+              const sending = update({ attempted: true, stage: '等待收件回执' })
+              check(sending.state === 'starting', '任务已停止')
+              attemptSent = true
+              const message = await client.prompt(sid, body.blocks(prompt))
+              update({ message, state: 'running', stage: '已送达' })
+              if (!review) b = db.attach(b, rid, sid, dir)
+              const timeline = new Timeline(
+                sid,
+                message,
+                emit,
+                (call) => {
+                  const p = file('exit-' + hash(call))
+                  return existsSync(p) ? Number(readFileSync(p, 'utf8')) : undefined
+                },
+                (call) => existsSync(file('denied-' + hash(call))),
+              )
+              const drain = () => {
+                let v: HarnessNotification | undefined
+                while ((v = sub.tryNext())) timeline.accept(v)
+              }
+              const poll = setInterval(drain, 100)
+              try {
+                await client.request(
+                  'session/wait',
+                  { sessionId: sid },
+                  a.num('timeout-ms', 3600000, 86400000),
+                )
+                drain()
+                completed = timeline.result().verified
+              } finally {
+                clearInterval(poll)
+                sub.close()
+              }
+              await client.close()
+              client = undefined
+              const attempt = timeline.result()
+              const unavailable =
+                !attempt.verified ||
+                attempt.reason === 'error' ||
+                (!attempt.summary.trim() && attempt.reason !== 'completed')
+              if (
+                unavailable &&
+                attempt.tools.length === 0 &&
+                !attempt.summary.trim() &&
+                (await tryFallback(attemptSent))
+              ) {
+                completed = false
+                continue
+              }
+              result = attempt
+              break
+            } catch (e) {
+              await client?.close()
+              client = undefined
+              const locked =
+                !closing &&
+                !attemptSent &&
+                resume &&
+                /already owned by an active write handle|session.*locked/i.test(String(e))
+              if (!locked && toolCount === startToolCount && (await tryFallback(attemptSent))) {
+                completed = false
+                continue
+              }
+              throw e
+            }
           }
-          const poll = setInterval(drain, 100)
-          try {
-            await client.request('session/wait', { sessionId: sid }, a.num('timeout-ms', 3600000, 86400000))
-            drain()
-            completed = timeline.result().verified
-          } finally {
-            clearInterval(poll)
-            sub.close()
-          }
-          await client.close()
-          result = timeline.result()
         } else {
           completed = result.verified
         }
@@ -307,12 +453,14 @@ export async function run(db: StateStore, b: Binding, a: Args) {
           schema,
           a.s('check'),
           !review && !a.has('no-tests') && files.some((f) => f.changed),
+          review,
         )
         const report = {
           run_id: rid,
           session_id: sid,
           workspace: dir,
           route,
+          ...(fellBack ? { fallback_from: preferredDefaultRoute } : {}),
           elapsed_ms: Date.now() - r.created,
           ...result,
           ...gradeResult,
@@ -333,6 +481,7 @@ export async function run(db: StateStore, b: Binding, a: Args) {
           state: gradeResult.status === 'completed' ? 'done' : 'error',
           stage: '已结束',
           outcome: report.status,
+          ...(liveProgress ? { progress: liveProgress } : {}),
           summary: result.summary.slice(0, 700),
         })
         return {
@@ -379,6 +528,7 @@ export async function run(db: StateStore, b: Binding, a: Args) {
             : 'error',
       reason,
       outcome: 'blocked',
+      ...(liveProgress ? { progress: liveProgress } : {}),
       stage: unknown ? '请核对原会话' : '已结束',
     })
     atomic(file('run.log'), { reason, error })

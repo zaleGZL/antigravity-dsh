@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DSH 控制台</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--vscode-sideBar-background, light-dark(#f7f8fa, #191c22));
+        --ink: var(--vscode-foreground, light-dark(#202532, #e5eaf2));
+        --muted: color-mix(in srgb, var(--ink) 66%, transparent);
+        --edge: color-mix(in srgb, var(--ink) 14%, transparent);
+        --tone: light-dark(#2458d7, #86adff);
+        --panel: color-mix(in srgb, var(--ink) 4%, transparent);
+        font: var(--vscode-font-size, 13px)/1.55 var(--vscode-font-family, system-ui, sans-serif);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        margin: 0;
+        padding: 14px;
+        overflow-wrap: anywhere;
+      }
+      header,
+      .row,
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      header {
+        margin-bottom: 12px;
+      }
+      header strong {
+        font-size: 1.15rem;
+        letter-spacing: -0.025em;
+      }
+      b.logo {
+        display: grid;
+        place-items: center;
+        background: #2458d7;
+        color: #fff;
+        font: bold 1rem monospace;
+        border-radius: 8px;
+        width: 29px;
+        height: 29px;
+      }
+      small,
+      .hint,
+      label {
+        color: var(--muted);
+      }
+      .push {
+        margin-left: auto;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        background: var(--panel);
+        border: 1px solid var(--edge);
+        border-radius: 7px;
+        min-width: 0;
+        padding: 0.42rem 0.65rem;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:hover,
+      button:focus-visible {
+        border-color: var(--tone);
+        color: var(--tone);
+      }
+      button:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      button.primary {
+        background: #2458d7;
+        color: #fff;
+      }
+      button.danger {
+        color: light-dark(#b43127, #ff958f);
+      }
+      input,
+      select {
+        display: block;
+        width: 100%;
+        margin: 0.24rem 0 0.62rem;
+        background: var(--bg);
+      }
+      details {
+        border: 1px solid var(--edge);
+        padding: 0.72rem;
+        border-radius: 10px;
+        margin: 0.75rem 0;
+      }
+      summary {
+        font-weight: 600;
+        cursor: pointer;
+      }
+      details[open] > summary {
+        margin-bottom: 0.65rem;
+      }
+      .row label,
+      .row input {
+        flex: 1 1 95px;
+      }
+      .row input {
+        margin: 0;
+      }
+      nav {
+        border-bottom: 1px solid var(--edge);
+        margin-top: 0.6rem;
+        gap: 0;
+      }
+      nav button {
+        border: 0;
+        background: none;
+        border-radius: 0;
+        border-bottom: 2px solid transparent;
+      }
+      nav [aria-current='true'] {
+        color: var(--tone);
+        border-color: var(--tone);
+      }
+      article {
+        padding: 0.7rem 0;
+        border-bottom: 1px solid var(--edge);
+      }
+      article b {
+        color: var(--tone);
+        font-size: 0.85rem;
+      }
+      p {
+        margin: 0.4rem 0;
+      }
+      table {
+        border-collapse: collapse;
+        display: block;
+        overflow: auto;
+      }
+      td,
+      th {
+        border: 1px solid var(--edge);
+        padding: 4px;
+      }
+      pre,
+      code {
+        background: var(--panel);
+        font-family: var(--vscode-editor-font-family, monospace);
+      }
+      pre {
+        padding: 0.65rem;
+        overflow: auto;
+        border-radius: 7px;
+        white-space: pre-wrap;
+      }
+      img {
+        max-width: 100%;
+      }
+      math {
+        overflow: auto;
+      }
+      #notice {
+        color: var(--tone);
+        white-space: pre-line;
+      }
+      #progress {
+        padding: 0.7rem;
+        border-radius: 8px;
+        background: var(--panel);
+        margin: 0.8rem 0;
+        white-space: pre-line;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #pane {
+        font-size: var(--zoom, 1rem);
+      }
+      #title {
+        font-weight: 600;
+      }
+      #sub {
+        display: block;
+      }
+      #older {
+        margin: 0.6rem 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b class="logo">D›</b><strong>DeepSeek Harness</strong><button class="push" id="refresh">刷新</button>
+    </header>
+    <div id="notice" role="status"></div>
+    <form id="auth" hidden>
+      <label>粘贴本对话的控制台连接码<input id="ticket" autocomplete="off" type="password" /></label
+      ><button>连接</button>
+    </form>
+    <div id="main" hidden>
+      <div id="title"></div>
+      <small id="sub"></small>
+      <details id="choose" open>
+        <summary>协作配置</summary>
+        <label>项目<select id="project"></select></label>
+        <label
+          >会话<input id="search" type="search" placeholder="搜索标题或目录" /><select id="session"></select
+        ></label>
+        <div class="row">
+          <button id="prev">上一页</button><small id="count"></small
+          ><button id="next" class="push">下一页</button>
+        </div>
+        <label
+          >执行方式<select id="mode">
+            <option value="delegate">委派给 DSH</option>
+            <option value="antigravity-only">仅用 Antigravity · 离线导入</option>
+          </select></label
+        >
+        <div id="route">
+          <div class="row">
+            <label>模型<select id="model"></select></label
+            ><label>推理强度<select id="effort"></select></label>
+          </div>
+          <small>响应速度由服务商决定</small>
+        </div>
+        <div class="row">
+          <button class="primary" id="bind">应用到当前对话</button
+          ><button id="resend" hidden>重发确认</button>
+        </div>
+      </details>
+      <div id="controls" hidden>
+        <div class="row">
+          <input id="name" maxlength="80" aria-label="会话标题" placeholder="会话标题" /><button id="rename">
+            改名</button
+          ><button id="exit">退出协作</button>
+        </div>
+        <div id="progress"></div>
+        <div class="row">
+          <button id="stop" class="danger" disabled>停止任务</button><button id="balance">查询官方余额</button
+          ><button id="smaller" class="push" aria-label="缩小字号">A−</button
+          ><button id="larger" aria-label="增大字号">A+</button>
+        </div>
+        <small id="usage"></small>
+        <nav>
+          <button data-view="live" aria-current="true">进度</button><button data-view="history">会话</button
+          ><button data-view="diff">变更</button>
+        </nav>
+        <button id="older" hidden>加载更早记录</button>
+        <div id="pane"></div>
+      </div>
+    </div>
+    <script type="module">
+      const $ = (s) => document.getElementById(s),
+        host = window.sidecar
+      let token = new URL(location.href).searchParams.get('ticket'),
+        generation = 0,
+        seq = {},
+        conv = '',
+        binding = null,
+        options,
+        offset = 0,
+        view = 'live',
+        receipt,
+        run,
+        cursor = 0,
+        first = 0,
+        zoom = 1
+      const describe = {
+        queued: '等待写权',
+        starting: '正在启动',
+        running: '执行中',
+        waiting_user: '等待答复',
+        stopping: '停止中',
+        unknown: '待核对',
+        done: '已完成',
+        error: '未通过',
+        interrupted: '已中断',
+        cancelled: '已停止',
+      }
+      const notice = (s) => ($('notice').textContent = s)
+      const guard =
+        (fn) =>
+        async (...args) => {
+          try {
+            await fn(...args)
+          } catch (e) {
+            if (e.name !== 'AbortError') notice(e.message)
+          }
+        }
+      const click = (key, fn) => ($(key).onclick = guard(fn))
+      const current = () => (host?.conversationId ? 'conv-' + host.conversationId : '')
+      const set = (el, items) =>
+        el.replaceChildren(...items.map(([label, value]) => new Option(label, value)))
+      function clear() {
+        generation++
+        seq = {}
+        binding = null
+        receipt = null
+        run = null
+        cursor = first = offset = 0
+        $('pane').replaceChildren()
+        $('main').hidden = true
+        $('usage').textContent = ''
+        $('name').value = ''
+        $('search').value = ''
+        $('resend').hidden = true
+      }
+      async function api(name, data = {}, post = false) {
+        const saved = generation,
+          number = (seq[name] = (seq[name] || 0) + 1)
+        const payload = {
+          conv,
+          ticket: token,
+          bid: binding?.bid || '',
+          rev: String(binding?.revision ?? 0),
+          ...data,
+        }
+        const response = await host.fetch(
+          '/api/' + name + (post ? '' : '?' + new URLSearchParams(payload)),
+          post
+            ? {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(payload),
+              }
+            : { method: 'GET', cache: 'no-store' },
+        )
+        const result = await response.json()
+        if (saved !== generation || seq[name] !== number || conv !== current())
+          throw new DOMException('过期请求', 'AbortError')
+        if (result.error) throw Error(result.error)
+        return result
+      }
+      function config() {
+        $('controls').hidden = !binding
+        $('title').textContent = binding?.alias || binding?.title || binding?.session || '新建会话'
+        $('sub').textContent = binding
+          ? [binding.workspace, binding.route?.model || '仅用 Antigravity', binding.route?.effort]
+              .filter(Boolean)
+              .join(' · ')
+          : '请先选定项目与会话'
+        $('balance').hidden = binding?.mode !== 'delegate'
+        $('choose').open = !binding
+        $('mode').value = binding?.mode || 'delegate'
+        $('mode').onchange()
+        set(
+          $('model'),
+          options.models.map((m) => [m.model, m.model]),
+        )
+        if (binding?.route) $('model').value = binding.route.model
+        $('model').onchange()
+        if (binding?.route?.effort) $('effort').value = binding.route.effort
+      }
+      async function list(reset = false) {
+        if (reset) offset = 0
+        const r = await api('sessions', {
+          project: $('project').value,
+          search: $('search').value,
+          offset: String(offset),
+        })
+        const selected = $('project').value
+        set($('project'), [
+          [options.workspace || '选择已登记项目', ''],
+          ['独立会话', '-'],
+          ...r.projects.map((p) => [(p.inferred ? '按目录推断 · ' : '') + p.title + ' · ' + p.path, p.id]),
+        ])
+        $('project').value = selected
+        set($('session'), [
+          ['新建会话', ''],
+          ...r.sessions.map((s) => [s.title + ' · ' + (s.workspace || s.id), s.id]),
+        ])
+        if (r.sessions.some((s) => s.id === binding?.session)) $('session').value = binding.session
+        $('count').textContent = r.total + ' 条'
+        $('prev').disabled = offset === 0
+        $('next').disabled = offset + 40 >= r.total
+      }
+      function log(data, older = false) {
+        const items = data.items || []
+        if (!items.length) return
+        const rows = items.map((e) => {
+          const el = document.createElement('article'),
+            label = document.createElement('b'),
+            body = document.createElement('div')
+          label.textContent =
+            { assistant: 'DSH', user: '用户', tool: '工具', result: '结果', turn: '轮次', end: '结束' }[
+              e.kind
+            ] || e.kind
+          body.innerHTML = e.html
+          el.append(label, body)
+          return el
+        })
+        if (older) $('pane').prepend(...rows)
+        else $('pane').append(...rows)
+        if (older || !cursor) first = data.start
+        if (!older) cursor = data.end
+        $('older').hidden = first <= 0
+      }
+      async function poll() {
+        if (!binding || view !== 'live') return
+        const s = await api('status', { since: String(cursor) })
+        if (run?.run_id !== s.run?.run_id) {
+          cursor = first = 0
+          $('pane').replaceChildren()
+          if (s.start > 0 && s.start !== Math.max(0, s.total - 400)) {
+            run = s.run
+            return poll()
+          }
+        }
+        run = s.run
+        $('progress').textContent = run
+          ? [
+              describe[run.state],
+              run.delivery,
+              Math.floor(run.elapsed_ms / 1000) + ' 秒',
+              s.usage ? (s.usage.tokens ?? '未知') + ' Token' + (s.usage.incomplete ? '（不完整）' : '') : '',
+              run.question?.detail || run.reason || '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '已就绪，在对话中发送任务'
+        $('stop').disabled = !['queued', 'starting', 'running', 'waiting_user'].includes(run?.state)
+        log(s)
+      }
+      async function load() {
+        clear()
+        conv = current()
+        if (!conv || !host?.fetch) {
+          notice('未获得宿主对话，请使用终端选择。')
+          return
+        }
+        $('auth').hidden = false
+        if (!token) {
+          notice('请在当前对话输入 /dsh 获取连接码。')
+          return
+        }
+        options = await api('options')
+        binding = options.binding
+        $('auth').hidden = true
+        $('main').hidden = false
+        notice('')
+        $('project').replaceChildren()
+        config()
+        await list(true)
+        await tab('live')
+      }
+      async function send() {
+        if (!receipt || conv !== current()) return
+        const msg = '[DSH 配置回执] ' + receipt
+        $('resend').hidden = false
+        if (!host.agent?.sendMessage) {
+          notice('请发回本对话\\n' + msg)
+          return
+        }
+        await host.agent.sendMessage(msg)
+        if (conv === current()) {
+          $('resend').hidden = true
+          notice('已发回当前对话')
+        }
+      }
+      async function tab(name) {
+        view = name
+        generation++
+        cursor = first = 0
+        $('pane').replaceChildren()
+        $('older').hidden = true
+        document
+          .querySelectorAll('nav button')
+          .forEach((b) => b.setAttribute('aria-current', String(b.dataset.view === view)))
+        if (!binding) return
+        if (name === 'live') return poll()
+        if (name === 'history') return log(await api('status', { history: '1' }))
+        const d = await api('diff')
+        for (const f of d.files) {
+          const el = document.createElement('details'),
+            h = document.createElement('summary'),
+            p = document.createElement('pre')
+          h.textContent = f.name + ' · ' + (f.omitted || '+' + f.added + ' −' + f.removed)
+          p.textContent = f.patch || f.omitted
+          el.append(h, p)
+          if (f.omitted === '二进制' && /\.(png|jpe?g)$/i.test(f.name)) {
+            const btn = document.createElement('button')
+            btn.textContent = '预览本地图片'
+            btn.onclick = guard(async () => {
+              const img = new Image()
+              img.src = (await api('diff', { preview: f.name })).image
+              btn.replaceWith(img)
+            })
+            el.append(btn)
+          }
+          $('pane').append(el)
+        }
+        if (d.truncated) notice('补丁已截断')
+        if (!d.files.length) $('pane').textContent = '未取得可显示的差异'
+      }
+      $('auth').onsubmit = guard(async (e) => {
+        e.preventDefault()
+        token = $('ticket').value.trim()
+        await load()
+      })
+      $('model').onchange = () =>
+        set($('effort'), [
+          ['默认', ''],
+          ...(options.models.find((m) => m.model === $('model').value)?.efforts || []).map((x) => [x, x]),
+        ])
+      $('mode').onchange = () => ($('route').hidden = $('mode').value !== 'delegate')
+      $('project').onchange = guard(() => list(true))
+      let timer
+      $('search').oninput = () => {
+        clearTimeout(timer)
+        timer = setTimeout(
+          guard(() => list(true)),
+          250,
+        )
+      }
+      click('next', () => {
+        offset += 40
+        return list()
+      })
+      click('prev', () => {
+        offset = Math.max(0, offset - 40)
+        return list()
+      })
+      click('bind', async () => {
+        $('bind').disabled = true
+        try {
+          const data = await api(
+            'bind',
+            Object.fromEntries(['project', 'session', 'mode', 'model', 'effort'].map((k) => [k, $(k).value])),
+            true,
+          )
+          binding = data.binding
+          receipt = data.receipt
+          config()
+          notice('已绑定 · 导入 ' + data.imported + ' 条')
+          await tab('live')
+          await send()
+        } finally {
+          $('bind').disabled = false
+        }
+      })
+      click('resend', send)
+      click('refresh', async () => {
+        if (!binding) return load()
+        options = await api('options')
+        binding = options.binding
+        config()
+        await list(true)
+        await tab(view)
+      })
+      click('rename', async () => {
+        const r = await api('rename', { title: $('name').value }, true)
+        await load()
+        notice(r.status)
+      })
+      click('stop', async () => {
+        if (run) await api('stop', { rid: run.run_id }, true)
+        await poll()
+      })
+      click('exit', async () => {
+        await api('exit', {}, true)
+        await load()
+        notice('已退出协作')
+      })
+      click('balance', async () => {
+        const r = await api('quota', { enabled: '1' })
+        $('usage').textContent = r.available
+          ? r.balances.map((b) => b.amount + ' ' + b.currency).join(' · ') +
+            ' · ' +
+            (r.usable ? '可用' : '不可用') +
+            ' · ' +
+            new Date(r.time).toLocaleString() +
+            (r.stale ? ' 已过期' : '')
+          : r.reason
+      })
+      click('older', async () =>
+        log(await api('status', { before: String(first), history: view === 'history' ? '1' : '0' }), true),
+      )
+      for (const [id, n] of [
+        ['larger', 1],
+        ['smaller', -1],
+      ])
+        click(id, () => {
+          zoom = Math.min(1.7, Math.max(0.8, zoom + n * 0.1))
+          $('pane').style.setProperty('--zoom', zoom + 'rem')
+        })
+      document.querySelectorAll('nav button').forEach((b) => (b.onclick = guard(() => tab(b.dataset.view))))
+      function changed() {
+        clear()
+        token = ''
+        conv = current()
+        $('auth').hidden = false
+        notice('请在当前对话重新连接。')
+      }
+      host?.onWorkspaceChange?.(changed)
+      await guard(load)()
+      setInterval(
+        guard(async () => {
+          if (current() !== conv) return changed()
+          if (binding && view === 'live') {
+            options = await api('options')
+            if (options.binding?.bid !== binding.bid || options.binding?.revision !== binding.revision) {
+              binding = options.binding
+              config()
+              await tab('live')
+            } else await poll()
+          }
+        }),
+        2000,
+      )
+    </script>
+  </body>
+</html>

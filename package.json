@@ -1,0 +1,35 @@
+{
+  "name": "antigravity-dsh",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/clean.mjs && tsc && node scripts/build.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "check": "npm run typecheck && npm test && agy plugin validate ./plugin --strict --json",
+    "pack": "npm run build && node scripts/pack.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-sdk-client": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-query-sqlite": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.2",
+    "ajv": "^8.17.1",
+    "katex": "^0.16.22",
+    "marked": "^16.4.0",
+    "sanitize-html": "^2.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/sanitize-html": "^2.16.0",
+    "typescript": "~5.9.3"
+  }
+}

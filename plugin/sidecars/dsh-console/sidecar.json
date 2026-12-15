@@ -1,0 +1,9 @@
+{
+  "display_name":"DSH 控制台",
+  "description":"选择 DeepSeek Harness 项目与会话，查看任务进展、用量及变更。",
+  "command":"node",
+  "args":["server.mjs"],
+  "restart_policy":"on-failure",
+  "has_web_ui":true,
+  "ui_config":{"views":[{"entrypoint":"SIDECAR_UI_ENTRYPOINT_AUX_PANE","path":"/","title":"DSH 控制台"}]}
+}

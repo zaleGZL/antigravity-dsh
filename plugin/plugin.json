@@ -1,0 +1,8 @@
+{
+  "name": "dsh-collaborator",
+  "displayName": "Antigravity × DeepSeek Harness",
+  "description": "用 /dsh 委派开发、续聊或只读审查，也可仅导入本地历史。",
+  "version": "0.1.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": ["/dsh","/dsh 接续现有项目","/dsh 只读审查当前变更"]
+}

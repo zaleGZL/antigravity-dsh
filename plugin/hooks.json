@@ -1,0 +1,1 @@
+{"dsh-completion":{"PreInvocation":[{"type":"command","command":"node skills/dsh/scripts/hook.mjs","timeout":5}]}}
